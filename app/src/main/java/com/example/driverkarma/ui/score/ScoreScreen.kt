@@ -196,7 +196,7 @@ fun ScoreRing(score: Int) {
 }
 
 /**
- * The back button to return to the home screen.
+ * The back button to return to the home screen or view scores screen.
  *
  * @param navController The navigation controller used to navigate through the app.
  *

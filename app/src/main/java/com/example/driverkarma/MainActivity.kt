@@ -19,6 +19,7 @@ import android.content.pm.PackageManager
 import android.os.Build
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
+import com.example.driverkarma.ui.viewScores.ViewScoresScreen
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -99,6 +100,12 @@ private fun AppNavController() {
                         )
                     )
                 )
+            )
+        }
+
+        composable("viewScores") {
+            ViewScoresScreen(
+                nav
             )
         }
     }
