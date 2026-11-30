@@ -10,6 +10,8 @@ import retrofit2.http.Multipart
 import retrofit2.http.POST
 import retrofit2.http.Part
 import retrofit2.http.Path
+import com.example.driverkarma.network.scores.ScoreHistoryItem
+import retrofit2.http.GET
 
 /**
  * Every FastAPI backend endpoint the app calls.
@@ -42,4 +44,13 @@ interface ApiService {
         @Part file: MultipartBody.Part,
         @Part("penalties") penalties: RequestBody?
     ): DriveUploadResponse
+
+    /**
+     * Gets every past drive and score for a user.
+     *
+     * @param userId    The signed-in user's ID
+     * @return          The user's drives, or throws an HttpException 404 if the user doesn't exist
+     */
+    @GET("users/{userId}/scores")
+    suspend fun getScores(@Path("userId") userId: Int): List<ScoreHistoryItem>
 }
