@@ -1,0 +1,45 @@
+<?xml version="1.0" encoding="utf-8"?>
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto">
+
+    <!--
+        Gemini / Google Assistant voice commands are mapped to this capability.
+        Assistant extracts the requested feature from the query and sends it
+        to MainActivity in the "feature" extra.
+    -->
+    <capability android:name="actions.intent.OPEN_APP_FEATURE">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:targetClass="com.example.driverkarma.MainActivity"
+            android:targetPackage="com.example.driverkarma">
+            <parameter
+                android:name="feature"
+                android:key="feature"
+                android:required="true" />
+        </intent>
+
+        <!-- Fallback for queries that do not contain a recognised feature. -->
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:targetClass="com.example.driverkarma.MainActivity"
+            android:targetPackage="com.example.driverkarma" />
+    </capability>
+
+    <!-- Inline inventory: Assistant replaces matched phrases with the shortcutId. -->
+    <shortcut android:shortcutId="START_DRIVING">
+        <capability-binding android:key="actions.intent.OPEN_APP_FEATURE">
+            <parameter-binding
+                android:key="feature"
+                android:value="@array/start_driving_names" />
+        </capability-binding>
+    </shortcut>
+
+    <shortcut android:shortcutId="END_DRIVING">
+        <capability-binding android:key="actions.intent.OPEN_APP_FEATURE">
+            <parameter-binding
+                android:key="feature"
+                android:value="@array/end_driving_names" />
+        </capability-binding>
+    </shortcut>
+
+</shortcuts>

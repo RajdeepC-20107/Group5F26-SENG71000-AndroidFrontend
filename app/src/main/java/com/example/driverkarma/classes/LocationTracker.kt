@@ -10,24 +10,26 @@ import com.google.android.gms.location.LocationRequest
 import com.google.android.gms.location.LocationResult
 import com.google.android.gms.location.LocationServices
 import com.google.android.gms.location.Priority
-import android.app.PendingIntent
-import android.content.Intent
-import com.google.android.gms.location.ActivityRecognition
-import com.google.android.gms.location.ActivityTransition
-import com.google.android.gms.location.ActivityTransitionRequest
-import com.google.android.gms.location.DetectedActivity
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 
 /**
  * Class that manages the starting, ending, and polling of location data.
  * @author  Rajdeep Chowdhury
  */
-class LocationTracker(context: Context) {
+class LocationTracker private constructor(context: Context) {
+
+    /**
+     * Application context, so the tracker does not hold onto an Activity.
+     */
+    private val appContext = context.applicationContext
 
     /**
      * Fused Location Provider client
      */
     private val fusedLocationClient =
-        LocationServices.getFusedLocationProviderClient(context)
+        LocationServices.getFusedLocationProviderClient(appContext)
 
     /**
      * List that stores the location data polled over time.
@@ -39,17 +41,26 @@ class LocationTracker(context: Context) {
      */
     private var locationCallback: LocationCallback? = null
 
-    private val activityRecognitionClient =
-        ActivityRecognition.getClient(context)
+    /**
+     * Whether a driving session is currently being tracked.
+     */
+    private val _isDriving = MutableStateFlow(false)
+    val isDriving: StateFlow<Boolean> = _isDriving.asStateFlow()
 
-    private val detectionPendingIntent: PendingIntent =
-        PendingIntent.getBroadcast(
-            context,
-            1001,
-            Intent(context, DrivingDetectionReceiver::class.java),
-            PendingIntent.FLAG_UPDATE_CURRENT or
-                    PendingIntent.FLAG_MUTABLE
-        )
+    companion object {
+        @Volatile
+        private var instance: LocationTracker? = null
+
+        /**
+         * Returns the single tracker shared by the UI and voice commands.
+         */
+        fun getInstance(context: Context): LocationTracker =
+            instance ?: synchronized(this) {
+                instance ?: LocationTracker(context.applicationContext).also {
+                    instance = it
+                }
+            }
+    }
 
     /**
      * Begins the polling of location data, so as long as the required permissions are granted.
@@ -63,6 +74,10 @@ class LocationTracker(context: Context) {
         ]
     )
     fun startTracking() {
+        if (_isDriving.value) {
+            return
+        }
+
         synchronized(locations) {
             locations.clear()
         }
@@ -95,6 +110,8 @@ class LocationTracker(context: Context) {
             locationCallback!!,
             Looper.getMainLooper()
         )
+
+        _isDriving.value = true
     }
 
     /**
@@ -108,50 +125,7 @@ class LocationTracker(context: Context) {
         }
 
         locationCallback = null
-    }
-
-    /**
-     * Begins the app's ability to automatically detect driving
-     *
-     * @author  Rajdeep Chowdhury
-     */
-    @RequiresPermission(Manifest.permission.ACTIVITY_RECOGNITION)
-    fun startDrivingDetection() {
-        val transitions = listOf(
-
-            ActivityTransition.Builder()
-                .setActivityType(DetectedActivity.IN_VEHICLE)
-                .setActivityTransition(
-                    ActivityTransition.ACTIVITY_TRANSITION_ENTER
-                )
-                .build(),
-
-            ActivityTransition.Builder()
-                .setActivityType(DetectedActivity.IN_VEHICLE)
-                .setActivityTransition(
-                    ActivityTransition.ACTIVITY_TRANSITION_EXIT
-                )
-                .build()
-        )
-
-        val request = ActivityTransitionRequest(transitions)
-
-        activityRecognitionClient.requestActivityTransitionUpdates(
-            request,
-            detectionPendingIntent
-        )
-    }
-
-    /**
-     * Ends the app's ability to automatically detect driving.
-     *
-     * @author  Rajdeep Chowdhury
-     */
-    @RequiresPermission(Manifest.permission.ACTIVITY_RECOGNITION)
-    fun stopDrivingDetection() {
-        activityRecognitionClient.removeActivityTransitionUpdates(
-            detectionPendingIntent
-        )
+        _isDriving.value = false
     }
 
     /**
