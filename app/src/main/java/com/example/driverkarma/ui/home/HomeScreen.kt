@@ -50,10 +50,11 @@ import androidx.navigation.NavController
 import com.example.driverkarma.classes.GpxFileManager
 import com.example.driverkarma.classes.LocationTracker
 import com.example.driverkarma.classes.VoiceActions
+import com.example.driverkarma.data.UserSession
+import com.example.driverkarma.network.drive.DriveRepository
 import com.example.driverkarma.functions.getScoreHue
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
-import kotlin.math.roundToInt
 
 /**
  * Minimum travel, in metres, needed before a drive produces a saved score.
@@ -367,10 +368,6 @@ private fun ProfileButton() {
     }
 }
 
-// This function is getting removed in due time, most likely
-private fun getRandomScore(): Int {
-    return (Math.random() * 101).roundToInt()
-}
 
 /**
  * TODO: This still need to make a call to the backend.
@@ -456,18 +453,40 @@ private fun endDriving(
         return
     }
 
-    score.intValue = getRandomScore()
-
     coroutineScope.launch {
         val gpxFile = gpxFileManager.createGpxFile(
             context,
             locationTracker.getLocations()
         )
 
-        Toast.makeText(
-            context,
-            "GPX file created: ${gpxFile.absolutePath}",
-            Toast.LENGTH_SHORT
-        ).show()
+        val userId = UserSession.userId
+        if (userId == null) {
+            Toast.makeText(
+                context,
+                "Sign in again to save this drive.",
+                Toast.LENGTH_SHORT
+            ).show()
+            return@launch
+        }
+
+        val result = DriveRepository().uploadDrive(userId, gpxFile)
+
+        if (result != null) {
+            score.intValue = result.score
+            UserSession.profileScore = result.profileScore ?: UserSession.profileScore
+            UserSession.save(context)
+
+            Toast.makeText(
+                context,
+                "Drive saved. Your score is ${result.score}.",
+                Toast.LENGTH_SHORT
+            ).show()
+        } else {
+            Toast.makeText(
+                context,
+                "Couldn't upload the drive. It's still saved on your phone.",
+                Toast.LENGTH_LONG
+            ).show()
+        }
     }
 }
