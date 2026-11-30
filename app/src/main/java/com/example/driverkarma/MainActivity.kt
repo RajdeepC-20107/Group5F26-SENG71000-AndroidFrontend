@@ -24,6 +24,7 @@ import com.example.driverkarma.ui.login.LoginScreen
 import com.example.driverkarma.ui.score.ScoreScreen
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
+import com.example.driverkarma.ui.viewScores.ViewScoresScreen
 
 class MainActivity : ComponentActivity() {
 
@@ -139,6 +140,12 @@ private fun AppNavController(
                         )
                     )
                 )
+            )
+        }
+
+        composable("viewScores") {
+            ViewScoresScreen(
+                nav
             )
         }
     }
