@@ -56,6 +56,11 @@ import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
 
 /**
+ * Minimum travel, in metres, needed before a drive produces a saved score.
+ */
+private const val MIN_DISTANCE_METERS = 150f
+
+/**
  * The app's home screen.
  *
  * @param navController The navigation controller used to navigate to other screens.
@@ -418,7 +423,10 @@ private fun startDriving(
 }
 
 /**
- * Ends a driving session, assuming one was initially started.
+ * Ends a driving session, assuming one was initially started. A score is only
+ * generated and saved when the session actually covered some distance; an
+ * accidental start/stop with no movement leaves the previous score untouched
+ * and creates no GPX file.
  *
  * @param score The score that is being display on the home page
  * @param locationTracker   The location tracker object being used to track location
@@ -436,27 +444,30 @@ private fun endDriving(
     context: Context
 ) {
     locationTracker.stopTracking()
+
+    val distanceMeters = locationTracker.getTotalDistanceMeters()
+
+    if (distanceMeters < MIN_DISTANCE_METERS) {
+        Toast.makeText(
+            context,
+            "No distance travelled. No score was generated.",
+            Toast.LENGTH_SHORT
+        ).show()
+        return
+    }
+
     score.intValue = getRandomScore()
 
     coroutineScope.launch {
-        val locations = locationTracker.getLocations()
+        val gpxFile = gpxFileManager.createGpxFile(
+            context,
+            locationTracker.getLocations()
+        )
 
-        if (locations.isNotEmpty()) {
-            val gpxFile = gpxFileManager.createGpxFile(
-                context,
-                locations
-            )
-
-            Toast.makeText(context,
-                "GPX file created: ${gpxFile.absolutePath}",
-                Toast.LENGTH_SHORT
-            ).show()
-        }
-        else {
-            Toast.makeText(context,
-                "No location data was successfully tracked.",
-                Toast.LENGTH_SHORT
-            ).show()
-        }
+        Toast.makeText(
+            context,
+            "GPX file created: ${gpxFile.absolutePath}",
+            Toast.LENGTH_SHORT
+        ).show()
     }
 }

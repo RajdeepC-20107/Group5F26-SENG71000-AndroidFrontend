@@ -45,6 +45,13 @@ class LocationTracker private constructor(context: Context) {
      * Whether a driving session is currently being tracked.
      */
     private val _isDriving = MutableStateFlow(false)
+
+    /**
+     * The amount of GPS distance offset that is required to accept a
+     * point in getTotalDistanceMeters().
+     * It is made to cancel out GPS jitter noise.
+     */
+    private val REQUIRED_GPS_OFFSET:Float = 5f
     val isDriving: StateFlow<Boolean> = _isDriving.asStateFlow()
 
     companion object {
@@ -137,5 +144,30 @@ class LocationTracker private constructor(context: Context) {
         synchronized(locations) {
             return locations.toList()
         }
+    }
+
+    /**
+     * Returns the total distance travelled during the latest session, in metres.
+     * Consecutive points are added together with [Location.distanceTo], so a
+     * stationary session with no real movement produces zero distance.
+     *
+     * @author  Rajdeep Chowdhury
+     */
+    fun getTotalDistanceMeters(): Float {
+        val points = getLocations()
+        if (points.size < 2) return 0f
+
+        var total = 0f
+        var anchor = points[0]
+
+        for (i in 1 until points.size) {
+            val dist = anchor.distanceTo(points[i])
+            if (dist > REQUIRED_GPS_OFFSET) {
+                total += dist
+                anchor = points[i]
+            }
+        }
+
+        return total
     }
 }
