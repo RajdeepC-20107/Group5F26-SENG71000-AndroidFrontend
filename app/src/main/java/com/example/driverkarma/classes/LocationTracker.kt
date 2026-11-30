@@ -10,18 +10,26 @@ import com.google.android.gms.location.LocationRequest
 import com.google.android.gms.location.LocationResult
 import com.google.android.gms.location.LocationServices
 import com.google.android.gms.location.Priority
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 
 /**
  * Class that manages the starting, ending, and polling of location data.
  * @author  Rajdeep Chowdhury
  */
-class LocationTracker(context: Context) {
+class LocationTracker private constructor(context: Context) {
+
+    /**
+     * Application context, so the tracker does not hold onto an Activity.
+     */
+    private val appContext = context.applicationContext
 
     /**
      * Fused Location Provider client
      */
     private val fusedLocationClient =
-        LocationServices.getFusedLocationProviderClient(context)
+        LocationServices.getFusedLocationProviderClient(appContext)
 
     /**
      * List that stores the location data polled over time.
@@ -32,6 +40,34 @@ class LocationTracker(context: Context) {
      * Callback for Fused Location Provider client
      */
     private var locationCallback: LocationCallback? = null
+
+    /**
+     * Whether a driving session is currently being tracked.
+     */
+    private val _isDriving = MutableStateFlow(false)
+
+    /**
+     * The amount of GPS distance offset that is required to accept a
+     * point in getTotalDistanceMeters().
+     * It is made to cancel out GPS jitter noise.
+     */
+    private val REQUIRED_GPS_OFFSET:Float = 5f
+    val isDriving: StateFlow<Boolean> = _isDriving.asStateFlow()
+
+    companion object {
+        @Volatile
+        private var instance: LocationTracker? = null
+
+        /**
+         * Returns the single tracker shared by the UI and voice commands.
+         */
+        fun getInstance(context: Context): LocationTracker =
+            instance ?: synchronized(this) {
+                instance ?: LocationTracker(context.applicationContext).also {
+                    instance = it
+                }
+            }
+    }
 
     /**
      * Begins the polling of location data, so as long as the required permissions are granted.
@@ -45,6 +81,10 @@ class LocationTracker(context: Context) {
         ]
     )
     fun startTracking() {
+        if (_isDriving.value) {
+            return
+        }
+
         synchronized(locations) {
             locations.clear()
         }
@@ -77,6 +117,8 @@ class LocationTracker(context: Context) {
             locationCallback!!,
             Looper.getMainLooper()
         )
+
+        _isDriving.value = true
     }
 
     /**
@@ -90,6 +132,7 @@ class LocationTracker(context: Context) {
         }
 
         locationCallback = null
+        _isDriving.value = false
     }
 
     /**
@@ -101,5 +144,30 @@ class LocationTracker(context: Context) {
         synchronized(locations) {
             return locations.toList()
         }
+    }
+
+    /**
+     * Returns the total distance travelled during the latest session, in metres.
+     * Consecutive points are added together with [Location.distanceTo], so a
+     * stationary session with no real movement produces zero distance.
+     *
+     * @author  Rajdeep Chowdhury
+     */
+    fun getTotalDistanceMeters(): Float {
+        val points = getLocations()
+        if (points.size < 2) return 0f
+
+        var total = 0f
+        var anchor = points[0]
+
+        for (i in 1 until points.size) {
+            val dist = anchor.distanceTo(points[i])
+            if (dist > REQUIRED_GPS_OFFSET) {
+                total += dist
+                anchor = points[i]
+            }
+        }
+
+        return total
     }
 }

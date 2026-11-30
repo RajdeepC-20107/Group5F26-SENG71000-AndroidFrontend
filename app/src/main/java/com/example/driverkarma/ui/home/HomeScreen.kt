@@ -29,11 +29,15 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.MutableIntState
-import androidx.compose.runtime.MutableState
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -45,39 +49,49 @@ import androidx.core.content.ContextCompat
 import androidx.navigation.NavController
 import com.example.driverkarma.classes.GpxFileManager
 import com.example.driverkarma.classes.LocationTracker
+import com.example.driverkarma.classes.VoiceActions
 import com.example.driverkarma.functions.getScoreHue
-import androidx.compose.runtime.rememberCoroutineScope
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
 
 /**
+ * Minimum travel, in metres, needed before a drive produces a saved score.
+ */
+private const val MIN_DISTANCE_METERS = 150f
+
+/**
  * The app's home screen.
  *
  * @param navController The navigation controller used to navigate to other screens.
+ * @param voiceAction   The App Action feature requested through a voice command, if any
+ * @param onVoiceActionHandled  Called after the command has been applied
  *
  * @author  Rajdeep Chowdhury
  */
 @Composable
 @OptIn(ExperimentalMaterial3Api::class)
-fun HomeScreen(navController: NavController) {
+fun HomeScreen(
+    navController: NavController,
+    voiceAction: String? = null,
+    onVoiceActionHandled: () -> Unit = {}
+) {
     //The score of the user's most recent driving session
     val score = remember {
         mutableIntStateOf(0)
     }
 
-    //Whether the drive is being tracked or not
-    val isDriving = remember {
-        mutableStateOf(false)
-    }
-
     //The current local Compose application context
     val context = LocalContext.current
 
-    //The location tracker object instance used for location tracking
+    //The location tracker object instance used for location tracking.
+    //A single instance is shared so voice commands can control an active session.
     val locationTracker = remember {
-        LocationTracker(context)
+        LocationTracker.getInstance(context)
     }
+
+    //Whether the drive is being tracked or not
+    val isDriving by locationTracker.isDriving.collectAsState()
 
     //The gpx file manager object instance used to create .gpx files
     val gpxFileManager = remember {
@@ -87,6 +101,9 @@ fun HomeScreen(navController: NavController) {
     //Coroutine that is launched upon ending a drive session
     val coroutineScope = rememberCoroutineScope()
 
+    //Whether a voice start command is waiting on location permission.
+    var pendingVoiceStart by remember { mutableStateOf(false) }
+
     //The permission launcher that asks for precise location permission
     val locationPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestMultiplePermissions()
@@ -95,6 +112,12 @@ fun HomeScreen(navController: NavController) {
         val fineLocationGranted =
             (permissions[Manifest.permission.ACCESS_FINE_LOCATION] == true)
 
+        if (fineLocationGranted && pendingVoiceStart) {
+            locationTracker.startTracking()
+        }
+
+        pendingVoiceStart = false
+
         if (!fineLocationGranted) {
             Toast.makeText(
                 context,
@@ -102,6 +125,65 @@ fun HomeScreen(navController: NavController) {
                 Toast.LENGTH_LONG
             ).show()
         }
+    }
+
+    //Apply a start/stop command received from Gemini / Google Assistant.
+    LaunchedEffect(voiceAction) {
+        if (voiceAction == null) {
+            return@LaunchedEffect
+        }
+
+        when (voiceAction) {
+            VoiceActions.START_DRIVING -> {
+                val fineLocationGranted =
+                    ContextCompat.checkSelfPermission(
+                        context,
+                        Manifest.permission.ACCESS_FINE_LOCATION
+                    ) == PackageManager.PERMISSION_GRANTED
+
+                if (fineLocationGranted) {
+                    locationTracker.startTracking()
+                    Toast.makeText(
+                        context,
+                        "Driving session started by voice command.",
+                        Toast.LENGTH_SHORT
+                    ).show()
+                } else {
+                    pendingVoiceStart = true
+                    locationPermissionLauncher.launch(
+                        arrayOf(
+                            Manifest.permission.ACCESS_FINE_LOCATION,
+                            Manifest.permission.ACCESS_COARSE_LOCATION
+                        )
+                    )
+                }
+            }
+
+            VoiceActions.END_DRIVING -> {
+                if (locationTracker.isDriving.value) {
+                    endDriving(
+                        score,
+                        locationTracker,
+                        gpxFileManager,
+                        coroutineScope,
+                        context
+                    )
+                    Toast.makeText(
+                        context,
+                        "Driving session stopped by voice command.",
+                        Toast.LENGTH_SHORT
+                    ).show()
+                } else {
+                    Toast.makeText(
+                        context,
+                        "No driving session is active.",
+                        Toast.LENGTH_SHORT
+                    ).show()
+                }
+            }
+        }
+
+        onVoiceActionHandled()
     }
 
     //The scaffold which the visual application lives on.
@@ -123,11 +205,10 @@ fun HomeScreen(navController: NavController) {
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     StartAndEndDrivingButton(
-                        isDriving,
+                        isDriving = isDriving,
                         onStartDriving = {
                             startDriving(
                                 context,
-                                isDriving,
                                 locationPermissionLauncher,
                                 locationTracker
                             )
@@ -135,7 +216,6 @@ fun HomeScreen(navController: NavController) {
                         onEndDriving = {
                             endDriving(
                                 score,
-                                isDriving,
                                 locationTracker,
                                 gpxFileManager,
                                 coroutineScope,
@@ -208,9 +288,10 @@ private fun MutableScoreRing(score: MutableIntState) {
 }
 
 /**
- * The button used to start and end driving sessions.
+ * The button used to start and end driving sessions. Voice commands can
+ * perform the same actions through Gemini / Google Assistant.
  *
- * @param isDriving Whether the phone is reportedly driving or not
+ * @param isDriving Whether a driving session is currently being tracked
  * @param onStartDriving    The function that must run upon pressing the button to start driving.
  * @param onEndDriving      The function that must run upon pressing the button to end driving.
  *
@@ -218,13 +299,13 @@ private fun MutableScoreRing(score: MutableIntState) {
  */
 @Composable
 private fun StartAndEndDrivingButton(
-    isDriving: MutableState<Boolean>,
+    isDriving: Boolean,
     onStartDriving: () -> Unit,
     onEndDriving: () -> Unit
 ) {
     Button(
         onClick = {
-            if (!isDriving.value) {
+            if (!isDriving) {
                 onStartDriving()
             } else {
                 onEndDriving()
@@ -232,13 +313,13 @@ private fun StartAndEndDrivingButton(
         },
         colors = ButtonDefaults.buttonColors(
             containerColor =
-                if (!isDriving.value) MaterialTheme.colorScheme.primary
+                if (!isDriving) MaterialTheme.colorScheme.primary
                 else Color.Red
         )
     ) {
         Text(
             text =
-                if (!isDriving.value) "Start Driving Session"
+                if (!isDriving) "Start Driving Session"
                 else "End Driving Session"
         )
     }
@@ -296,7 +377,7 @@ private fun getRandomScore(): Int {
  * The function used to navigate to the score screen.
  *
  * @param score The most recent score achieved by the user.
- * @param navController The navigation controller used to navigate through the app.
+ * @param navController The navigation controller used to switch through the app.
  *
  * @author  Rajdeep Chowdhury
  */
@@ -313,7 +394,6 @@ private fun goToScoreScreen(
  * Checks for required permissions and starts a driving session if permissions are granted.
  *
  * @param context   The context instance
- * @param isDriving Whether the user is driving or not
  * @param locationPermissionLauncher    The way that location permissions are gotten
  * @param locationTracker   The location tracker object being used to track location
  *
@@ -321,7 +401,6 @@ private fun goToScoreScreen(
  */
 private fun startDriving(
     context: Context,
-    isDriving: MutableState<Boolean>,
     locationPermissionLauncher: ActivityResultLauncher<Array<String>>,
     locationTracker: LocationTracker
 ) {
@@ -333,7 +412,6 @@ private fun startDriving(
 
     if (fineLocationGranted) {
         locationTracker.startTracking()
-        isDriving.value = true
     } else {
         locationPermissionLauncher.launch(
             arrayOf(
@@ -345,10 +423,12 @@ private fun startDriving(
 }
 
 /**
- * Ends a driving session, assuming one was initially started.
+ * Ends a driving session, assuming one was initially started. A score is only
+ * generated and saved when the session actually covered some distance; an
+ * accidental start/stop with no movement leaves the previous score untouched
+ * and creates no GPX file.
  *
  * @param score The score that is being display on the home page
- * @param isDriving Whether the vehicle is driving or not
  * @param locationTracker   The location tracker object being used to track location
  * @param gpxFileManager    The gpx file manager object being used to write .gpx files
  * @param coroutineScope    The coroutine that will be launched upon the drive ending
@@ -358,35 +438,36 @@ private fun startDriving(
  */
 private fun endDriving(
     score: MutableIntState,
-    isDriving: MutableState<Boolean>,
     locationTracker: LocationTracker,
     gpxFileManager: GpxFileManager,
     coroutineScope: CoroutineScope,
     context: Context
 ) {
     locationTracker.stopTracking()
-    isDriving.value = false
+
+    val distanceMeters = locationTracker.getTotalDistanceMeters()
+
+    if (distanceMeters < MIN_DISTANCE_METERS) {
+        Toast.makeText(
+            context,
+            "No distance travelled. No score was generated.",
+            Toast.LENGTH_SHORT
+        ).show()
+        return
+    }
+
     score.intValue = getRandomScore()
 
     coroutineScope.launch {
-        val locations = locationTracker.getLocations()
+        val gpxFile = gpxFileManager.createGpxFile(
+            context,
+            locationTracker.getLocations()
+        )
 
-        if (locations.isNotEmpty()) {
-            val gpxFile = gpxFileManager.createGpxFile(
-                context,
-                locations
-            )
-
-            Toast.makeText(context,
-                "GPX file created: ${gpxFile.absolutePath}",
-                Toast.LENGTH_SHORT
-            ).show()
-        }
-        else {
-            Toast.makeText(context,
-                "No location data was successfully tracked.",
-                Toast.LENGTH_SHORT
-            ).show()
-        }
+        Toast.makeText(
+            context,
+            "GPX file created: ${gpxFile.absolutePath}",
+            Toast.LENGTH_SHORT
+        ).show()
     }
 }
