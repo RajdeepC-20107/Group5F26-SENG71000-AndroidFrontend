@@ -20,6 +20,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.AccessTime
 import androidx.compose.material.icons.filled.AccountCircle
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.IconButton
@@ -193,7 +194,7 @@ fun HomeScreen(
             TopAppBar(
                 title = { Text("Driver Karma") },
                 actions = {
-                    ProfileButton()
+                    ViewScoresButton(navController)
                 }
             )
         },
@@ -348,6 +349,29 @@ private fun ViewScoringButton(
 }
 
 /**
+ * The button used to view all previously acquired scores.
+ *
+ * @param navController The navigation controller used to switch between screens.
+ *
+ * @author  Rajdeep Chowdhury
+ */
+@Composable
+private fun ViewScoresButton(
+    navController: NavController
+) {
+    IconButton(
+        onClick = {
+            goToViewScoresScreen(navController)
+        }
+    ) {
+        Icon(
+            imageVector = Icons.Default.AccessTime,
+            contentDescription = "History"
+        )
+    }
+}
+
+/**
  * TODO: This is not actually implemented yet, and may not get implemented.
  * The profile icon button used to go to the profile section.
  *
@@ -387,6 +411,19 @@ private fun goToScoreScreen(
 ) {
     navController.navigate(
         "score/$score"
+    )
+}
+
+/**
+ * The function used to navigate to the View Scores screen.
+ *
+ * @param navController The navigation controller used to navigate through the app.
+ *
+ * @author  Rajdeep Chowdhury
+ */
+private fun goToViewScoresScreen(navController: NavController) {
+    navController.navigate(
+        "viewScores"
     )
 }
 
