@@ -35,9 +35,7 @@ import androidx.navigation.NavController
 import com.example.driverkarma.data.UserSession
 import com.example.driverkarma.network.scores.ScoreHistoryItem
 import com.example.driverkarma.network.scores.ScoreHistoryRepository
-import java.text.ParseException
-import java.text.SimpleDateFormat
-import java.util.Locale
+import com.example.driverkarma.functions.formatDriveEnd
 
 /**
  * The screen used to view a history of all scores a user has accumulated over sessions.
@@ -177,32 +175,6 @@ fun ViewScoresScreen(
                 }
             }
         }
-    }
-}
-
-/**
- * Turns the backend's end time into "At HH:MM:SS on YYYY/MM/DD" in the phone's time zone.
- *
- * @param endTime   The drive's end time from the backend, e.g. "2026-11-30T19:06:00+00:00"
- * @return          The formatted time, or a fallback if it's missing or can't be read
- *
- * @author  Farah Lariani
- */
-private fun formatDriveEnd(endTime: String?): String {
-    if (endTime == null) return "Unknown time"
-
-    //Fractional seconds aren't always there, so drop them before parsing
-    val trimmed = endTime.replace(Regex("\\.\\d+"), "")
-
-    return try {
-        val parsed = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ssXXX", Locale.US).parse(trimmed)
-        if (parsed == null) {
-            "Unknown time"
-        } else {
-            SimpleDateFormat("'At' HH:mm:ss 'on' yyyy/MM/dd", Locale.getDefault()).format(parsed)
-        }
-    } catch (e: ParseException) {
-        "Unknown time"
     }
 }
 
