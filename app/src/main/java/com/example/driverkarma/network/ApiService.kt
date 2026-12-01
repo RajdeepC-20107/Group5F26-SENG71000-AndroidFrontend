@@ -1,9 +1,15 @@
 package com.example.driverkarma.network
 
+import com.example.driverkarma.network.drive.DriveUploadResponse
 import com.example.driverkarma.network.login.LoginRequest
 import com.example.driverkarma.network.login.LoginResponse
+import okhttp3.MultipartBody
+import okhttp3.RequestBody
 import retrofit2.http.Body
+import retrofit2.http.Multipart
 import retrofit2.http.POST
+import retrofit2.http.Part
+import retrofit2.http.Path
 
 /**
  * Every FastAPI backend endpoint the app calls.
@@ -20,4 +26,20 @@ interface ApiService {
      */
     @POST("login")
     suspend fun login(@Body body: LoginRequest): LoginResponse
+
+    /**
+     * Uploads a finished drive's GPX file so the backend can score and save it.
+     *
+     * @param userId    The signed-in user's ID
+     * @param file      The drive's GPX file, sent as the "file" form field
+     * @param penalties A JSON list of penalty events, or null when the app detected none
+     * @return          The new score and the user's updated profile score
+     */
+    @Multipart
+    @POST("users/{userId}/drives")
+    suspend fun uploadDrive(
+        @Path("userId") userId: Int,
+        @Part file: MultipartBody.Part,
+        @Part("penalties") penalties: RequestBody?
+    ): DriveUploadResponse
 }

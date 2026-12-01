@@ -2,7 +2,13 @@ package com.example.driverkarma.data
 
 import android.content.Context
 
-/* The signed-in driver, filled in after a successful login */
+/**
+ * The signed-in driver, filled in after a successful login and saved to the device
+ * so the driver stays signed in between launches.
+ *
+ * @author  Farah Lariani
+ * @author  Rajdeep Chowdhury
+ */
 object UserSession {
     private const val PREF_NAME = "driver_karma_session"
     private const val KEY_LOGGED_IN = "logged_in"
