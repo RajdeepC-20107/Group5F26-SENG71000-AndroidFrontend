@@ -20,14 +20,17 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.Logout
 import androidx.compose.material.icons.filled.AccessTime
 import androidx.compose.material.icons.filled.AccountCircle
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -56,6 +59,9 @@ import com.example.driverkarma.network.drive.DriveRepository
 import com.example.driverkarma.functions.getScoreHue
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
+import androidx.compose.material.icons.automirrored.filled.Logout
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.TextButton
 
 /**
  * Minimum travel, in metres, needed before a drive produces a saved score.
@@ -95,6 +101,22 @@ fun HomeScreen(
     //Whether the drive is being tracked or not
     val isDriving by locationTracker.isDriving.collectAsState()
 
+    //Whether the "Sign out?" confirmation is showing
+    var showSignOutDialog by remember {
+        mutableStateOf(false)
+    }
+
+    if (showSignOutDialog) {
+        SignOutDialog(
+            onConfirm = {
+                showSignOutDialog = false
+                signOut(context, navController)
+            },
+            onDismiss = {
+                showSignOutDialog = false
+            }
+        )
+    }
     //The gpx file manager object instance used to create .gpx files
     val gpxFileManager = remember {
         GpxFileManager()
@@ -196,6 +218,12 @@ fun HomeScreen(
                 title = { Text("Driver Karma") },
                 actions = {
                     ViewScoresButton(navController)
+                    SignOutButton(
+                        enabled = !isDriving,
+                        onClick = {
+                            showSignOutDialog = true
+                        }
+                    )
                 }
             )
         },
@@ -228,20 +256,22 @@ fun HomeScreen(
                 }
             }
         },
-        content = { paddingValues -> Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(paddingValues),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.Center
-        ) {
-            Row(Modifier.padding(0.dp, 8.dp)) {
-                MutableScoreRing(score)
+        content = { paddingValues ->
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(paddingValues),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.Center
+            ) {
+                Row(Modifier.padding(0.dp, 8.dp)) {
+                    MutableScoreRing(score)
+                }
+                Row {
+                    ViewScoringButton(score, navController)
+                }
             }
-            Row {
-                ViewScoringButton(score, navController)
-            }
-        }},
+        },
     )
 }
 
@@ -346,6 +376,83 @@ private fun ViewScoringButton(
         }
     ) {
         Text("View Scoring")
+    }
+}
+
+
+/**
+ * The button used to sign out of the app.
+ *
+ * @param enabled   Whether the button can be pressed (false while a drive is being recorded)
+ * @param onClick   What happens when the button is pressed
+ *
+ * @author  Farah Lariani
+ */
+@Composable
+private fun SignOutButton(
+    enabled: Boolean,
+    onClick: () -> Unit
+) {
+    IconButton(
+        onClick = onClick,
+        enabled = enabled
+    ) {
+        Icon(
+            imageVector = Icons.AutoMirrored.Filled.Logout,
+            contentDescription = "Sign out"
+        )
+    }
+}
+
+/**
+ * Asks the user to confirm before signing out.
+ *
+ * @param onConfirm What happens when the user chooses to sign out
+ * @param onDismiss What happens when the user cancels
+ *
+ * @author  Farah Lariani
+ */
+@Composable
+private fun SignOutDialog(
+    onConfirm: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Sign out?") },
+        text = { Text("You'll need to sign in again to record and save drives.") },
+        confirmButton = {
+            TextButton(onClick = onConfirm) {
+                Text("Sign out")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text("Cancel")
+            }
+        }
+    )
+}
+
+/**
+ * Clears the signed-in driver from memory and device storage, then returns to the login screen.
+ * Clears the back stack so the back button can't return to the home screen.
+ *
+ * @param context       The current Compose application context
+ * @param navController The navigation controller used to switch screens
+ *
+ * @author  Farah Lariani
+ */
+private fun signOut(
+    context: Context,
+    navController: NavController
+) {
+    UserSession.clear(context)
+
+    navController.navigate("login") {
+        popUpTo(navController.graph.id) {
+            inclusive = true
+        }
     }
 }
 
