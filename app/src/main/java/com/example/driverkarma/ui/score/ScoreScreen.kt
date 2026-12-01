@@ -17,6 +17,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.ArrowBackIosNew
 import androidx.compose.material3.Card
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -25,6 +26,9 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -36,23 +40,78 @@ import androidx.compose.ui.unit.sp
 import androidx.navigation.NavController
 import com.example.driverkarma.data.DrivingScore
 import com.example.driverkarma.data.ScoreFactor
+import com.example.driverkarma.data.UserSession
+import com.example.driverkarma.functions.driveDurationMinutes
+import com.example.driverkarma.functions.formatDriveEnd
 import com.example.driverkarma.functions.getScoreHue
+import com.example.driverkarma.network.scores.ScoreHistoryItem
+import com.example.driverkarma.network.scores.ScoreHistoryRepository
 
 /**
- * The screen used to display a score and its associated data
+ * Pass this as the score ID to show the user's newest drive.
+ *
+ * @author  Farah Lariani
+ */
+const val LATEST_SCORE = -1
+
+/**
+ * The screen used to display a score and its associated data.
+ * Loads the drive from the backend, so the date, duration and events are real.
  *
  * @param navController The navigation controller used to navigate through the app
- * @param score The driving score that is being displayed
+ * @param scoreId The ID of the score to show, or LATEST_SCORE for the user's newest drive
  *
  * @author  Sifan Terefe
  * @author  Rajdeep Chowdhury
+ * @author  Farah Lariani
  */
 @Composable
 @OptIn(ExperimentalMaterial3Api::class)
 fun ScoreScreen(
     navController: NavController,
-    score: DrivingScore
+    scoreId: Int
 ) {
+    //The drive being shown, or null while it's loading or if it couldn't be found
+    val drive = remember {
+        mutableStateOf<DrivingScore?>(null)
+    }
+
+    //A message to show in place of the drive, or null while loading
+    val message = remember {
+        mutableStateOf<String?>(null)
+    }
+
+    LaunchedEffect(scoreId) {
+        val userId = UserSession.userId
+        val history = if (userId != null) {
+            ScoreHistoryRepository().getScoreHistory(userId)
+        } else {
+            null
+        }
+
+        when {
+            history == null -> message.value =
+                "Couldn't load this score. Check your connection and try again."
+
+            history.isEmpty() -> message.value =
+                "No drives yet. Your score will show up here after your first drive."
+
+            else -> {
+                val item = if (scoreId == LATEST_SCORE) {
+                    history.first()
+                } else {
+                    history.firstOrNull { it.scoreId == scoreId }
+                }
+
+                if (item == null) {
+                    message.value = "This score couldn't be found."
+                } else {
+                    drive.value = item.toDrivingScore()
+                }
+            }
+        }
+    }
+
     Scaffold(
         modifier = Modifier.fillMaxSize(),
         topBar = {
@@ -62,44 +121,104 @@ fun ScoreScreen(
                 }
             )
         },
-        content = {
-                paddingValues -> Column(
-            modifier = Modifier.fillMaxSize().padding(paddingValues),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.Center
-        ) {
-            LazyColumn(
-                modifier = Modifier.fillMaxSize().padding(16.dp),
-                contentPadding = PaddingValues(top = 48.dp),
-                horizontalAlignment = Alignment.CenterHorizontally
+        content = { paddingValues ->
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(paddingValues),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.Center
             ) {
-                item {
-                    ScoreRing(score.score)
-                    Spacer(Modifier.height(8.dp))
-                    Text(
-                        score.date,
-                        style = MaterialTheme.typography.bodyMedium
-                    )
-                    Spacer(Modifier.height(16.dp))
-                    Row(
-                        Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceEvenly
+                val score = drive.value
+                val note = message.value
+
+                when {
+                    score != null -> LazyColumn(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(16.dp),
+                        contentPadding = PaddingValues(top = 48.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally
                     ) {
-                        Stat("Distance", "${score.distanceKm} km")
-                        Stat("Duration", "${score.durationMin} min")
+                        item {
+                            ScoreRing(score.score)
+                            Spacer(Modifier.height(8.dp))
+                            Text(
+                                score.date,
+                                style = MaterialTheme.typography.bodyMedium
+                            )
+                            Spacer(Modifier.height(16.dp))
+                            Row(
+                                Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceEvenly
+                            ) {
+                                Stat(
+                                    "Distance",
+                                    score.distanceKm?.let { "%.1f km".format(it) } ?: "—"
+                                )
+                                Stat(
+                                    "Duration",
+                                    score.durationMin?.let { "$it min" } ?: "—"
+                                )
+                            }
+                            Spacer(Modifier.height(24.dp))
+                            Text(
+                                "Events",
+                                style = MaterialTheme.typography.titleMedium,
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                        }
+
+                        if (score.factors.isEmpty()) {
+                            item {
+                                Text(
+                                    "No events recorded on this drive.",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(vertical = 6.dp)
+                                )
+                            }
+                        } else {
+                            items(score.factors) { factor ->
+                                FactorCard(factor = factor)
+                            }
+                        }
                     }
-                    Spacer(Modifier.height(24.dp))
-                    Text(
-                        "Events",
-                        style = MaterialTheme.typography.titleMedium,
-                        modifier = Modifier.fillMaxWidth()
+
+                    note != null -> Text(
+                        text = note,
+                        modifier = Modifier.padding(16.dp)
                     )
-                }
-                items(score.factors) { factor ->
-                    FactorCard(factor = factor)
+
+                    else -> CircularProgressIndicator()
                 }
             }
-        }},
+        },
+    )
+}
+
+/**
+ * Turns a drive from the backend into what the score screen shows.
+ * Distance stays null until the backend sends it.
+ *
+ * @return  The drive's score, date, duration and events
+ *
+ * @author  Farah Lariani
+ */
+private fun ScoreHistoryItem.toDrivingScore(): DrivingScore {
+    return DrivingScore(
+        score = score,
+        date = formatDriveEnd(track?.endTime),
+        distanceKm = null,
+        durationMin = driveDurationMinutes(track?.startTime, track?.endTime),
+        factors = (penalties ?: emptyList()).map { penalty ->
+            ScoreFactor(
+                penalty.penaltyType.replace('_', ' ').replaceFirstChar { it.uppercase() },
+                formatDriveEnd(penalty.occurredAt),
+                0.0
+            )
+        }
     )
 }
 
@@ -112,7 +231,9 @@ fun ScoreScreen(
  */
 @Composable
 private fun FactorCard(factor: ScoreFactor) {
-    Card(Modifier.fillMaxWidth().padding(vertical = 6.dp)) {
+    Card(Modifier
+        .fillMaxWidth()
+        .padding(vertical = 6.dp)) {
         Column(Modifier.padding(12.dp)) {
             Row(
                 Modifier.fillMaxWidth(),
@@ -180,7 +301,8 @@ fun ScoreRing(score: Int) {
                 false,
                 style = stroke
             )
-            drawArc(color,
+            drawArc(
+                color,
                 -90f,
                 -(360f * score) / 100f,
                 false,

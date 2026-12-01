@@ -79,49 +79,53 @@ fun ViewScoresScreen(
         modifier = Modifier.fillMaxSize(),
         topBar = {
             TopAppBar(
-                title = { Row(
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    BackButton(navController)
-                    Text("View scores history")
+                title = {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        BackButton(navController)
+                        Text("View scores history")
 
-                }},
+                    }
+                },
             )
         },
-        content = { paddingValues -> Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(paddingValues),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.Top
-        ) {
-            val drives = history.value
+        content = { paddingValues ->
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(paddingValues),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.Top
+            ) {
+                val drives = history.value
 
-            when {
-                failed.value -> Text(
-                    text = "Couldn't load your scores. Check your connection and try again.",
-                    modifier = Modifier.padding(16.dp)
-                )
+                when {
+                    failed.value -> Text(
+                        text = "Couldn't load your scores. Check your connection and try again.",
+                        modifier = Modifier.padding(16.dp)
+                    )
 
-                drives == null -> CircularProgressIndicator(
-                    modifier = Modifier.padding(16.dp)
-                )
+                    drives == null -> CircularProgressIndicator(
+                        modifier = Modifier.padding(16.dp)
+                    )
 
-                drives.isEmpty() -> Text(
-                    text = "No drives yet. Your scores will show up here after your first drive.",
-                    modifier = Modifier.padding(16.dp)
-                )
+                    drives.isEmpty() -> Text(
+                        text = "No drives yet. Your scores will show up here after your first drive.",
+                        modifier = Modifier.padding(16.dp)
+                    )
 
-                else -> LazyColumn(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalAlignment = Alignment.CenterHorizontally
-                ) {
-                    items(drives) { drive ->
-                        ScoreCard(drive, navController)
+                    else -> LazyColumn(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
+                        items(drives) { drive ->
+                            ScoreCard(drive, navController)
+                        }
                     }
                 }
             }
-        }}
+        }
     )
 }
 
@@ -135,7 +139,7 @@ fun ViewScoresScreen(
  * @author  Farah Lariani
  */
 @Composable
-    private fun ScoreCard(drive: ScoreHistoryItem, navController: NavController) {
+private fun ScoreCard(drive: ScoreHistoryItem, navController: NavController) {
     Box(
         modifier = Modifier
             .fillMaxWidth(0.9f)
@@ -166,7 +170,7 @@ fun ViewScoresScreen(
                 )
                 Button(
                     onClick = {
-                        navController.navigate("score/${drive.score}")
+                        navController.navigate("score/${drive.scoreId}")
                     },
                     modifier = Modifier
                         .padding(8.dp, 0.dp)
