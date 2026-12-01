@@ -1,6 +1,7 @@
 package com.example.driverkarma.data
 
 import android.content.Context
+import androidx.core.content.edit
 
 /**
  * The signed-in driver, filled in after a successful login and saved to the device
@@ -104,6 +105,6 @@ object UserSession {
         context.applicationContext.getSharedPreferences(
             PREF_NAME,
             Context.MODE_PRIVATE
-        ).edit().clear().apply()
+        ).edit { clear() }
     }
 }
