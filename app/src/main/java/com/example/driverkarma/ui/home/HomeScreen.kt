@@ -59,9 +59,7 @@ import com.example.driverkarma.network.drive.DriveRepository
 import com.example.driverkarma.functions.getScoreHue
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
-import androidx.compose.material.icons.automirrored.filled.Logout
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.TextButton
+import com.example.driverkarma.ui.score.LATEST_SCORE
 
 /**
  * Minimum travel, in metres, needed before a drive produces a saved score.
@@ -268,7 +266,7 @@ fun HomeScreen(
                     MutableScoreRing(score)
                 }
                 Row {
-                    ViewScoringButton(score, navController)
+                    ViewScoringButton(navController)
                 }
             }
         },
@@ -358,27 +356,25 @@ private fun StartAndEndDrivingButton(
 }
 
 /**
- * The button used to navigate to the score screen.
+ * The button used to open the score screen for the user's newest drive.
  *
- * @param score The score most recently achieved by the user and is being displayed
  * @param navController The navigation controller used to switch between screens
  *
  * @author  Rajdeep Chowdhury
+ * @author  Farah Lariani
  */
 @Composable
 private fun ViewScoringButton(
-    score: MutableIntState,
     navController: NavController
 ) {
     Button(
         onClick = {
-            goToScoreScreen(score.intValue, navController)
+            goToScoreScreen(navController)
         }
     ) {
         Text("View Scoring")
     }
 }
-
 
 /**
  * The button used to sign out of the app.
@@ -501,20 +497,19 @@ private fun ProfileButton() {
 
 
 /**
- * TODO: This still need to make a call to the backend.
- * The function used to navigate to the score screen.
+ * The function used to navigate to the score screen for the user's newest drive.
+ * The score screen loads the drive from the backend itself.
  *
- * @param score The most recent score achieved by the user.
  * @param navController The navigation controller used to switch through the app.
  *
  * @author  Rajdeep Chowdhury
+ * @author  Farah Lariani
  */
 private fun goToScoreScreen(
-    score: Int,
     navController: NavController
 ) {
     navController.navigate(
-        "score/$score"
+        "score/$LATEST_SCORE"
     )
 }
 

@@ -16,8 +16,7 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
 import com.example.driverkarma.classes.VoiceActions
-import com.example.driverkarma.data.DrivingScore
-import com.example.driverkarma.data.ScoreFactor
+import com.example.driverkarma.ui.score.LATEST_SCORE
 import com.example.driverkarma.data.UserSession
 import com.example.driverkarma.ui.home.HomeScreen
 import com.example.driverkarma.ui.login.LoginScreen
@@ -105,41 +104,18 @@ private fun AppNavController(
         }
 
         //Score Screen
-        //Requires a score integer passed into it
-        //TODO: This will eventually need more than just a score number
+        //Requires the ID of the score to show, or LATEST_SCORE for the user's newest drive
         composable(
-            "score/{score}",
+            "score/{scoreId}",
             arguments = listOf(
-                navArgument("score") {
+                navArgument("scoreId") {
                     type = NavType.IntType
                 }
             )
         ) { params ->
             ScoreScreen(
                 nav,
-                DrivingScore(
-                    score = params.arguments?.getInt("score") ?: 0,
-                    date = "",
-                    distanceKm = 0.0,
-                    durationMin = 0,
-                    factors = listOf(
-                        ScoreFactor(
-                            "Speed Limit",
-                            "Two instances of driving over speed limit",
-                            -6.0
-                        ),
-                        ScoreFactor(
-                            "Braking Events",
-                            "One harsh braking event detected.",
-                            -4.0
-                        ),
-                        ScoreFactor(
-                            "Weather",
-                            "Dry conditions",
-                            0.0
-                        )
-                    )
-                )
+                params.arguments?.getInt("scoreId") ?: LATEST_SCORE
             )
         }
 
