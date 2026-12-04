@@ -200,7 +200,7 @@ fun ScoreScreen(
 
 /**
  * Turns a drive from the backend into what the score screen shows.
- * Distance stays null until the backend sends it.
+ * Older drives have no distance saved, so it stays null and shows as a dash.
  *
  * @return  The drive's score, date, duration and events
  *
@@ -210,7 +210,7 @@ private fun ScoreHistoryItem.toDrivingScore(): DrivingScore {
     return DrivingScore(
         score = score,
         date = formatDriveEnd(track?.endTime),
-        distanceKm = null,
+        distanceKm = track?.distanceM?.let { it / 1000 },
         durationMin = driveDurationMinutes(track?.startTime, track?.endTime),
         factors = (penalties ?: emptyList()).map { penalty ->
             ScoreFactor(
