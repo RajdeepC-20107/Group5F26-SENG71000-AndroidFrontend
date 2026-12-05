@@ -54,6 +54,13 @@ class LocationTracker private constructor(context: Context) {
     private val REQUIRED_GPS_OFFSET:Float = 5f
     val isDriving: StateFlow<Boolean> = _isDriving.asStateFlow()
 
+    /**
+     * When the current drive started (milliseconds since 1970), or null when not driving.
+     * Used for the running timer on the home screen and in the notification.
+     */
+    private val _driveStartedAt = MutableStateFlow<Long?>(null)
+    val driveStartedAt: StateFlow<Long?> = _driveStartedAt.asStateFlow()
+
     companion object {
         @Volatile
         private var instance: LocationTracker? = null
@@ -71,8 +78,10 @@ class LocationTracker private constructor(context: Context) {
 
     /**
      * Begins the polling of location data, so as long as the required permissions are granted.
+     * Also starts [DriveRecordingService] so recording carries on when the app is minimized.
      *
      * @author  Rajdeep Chowdhury
+     * @author  Farah Lariani
      */
     @RequiresPermission(
         allOf = [
@@ -118,13 +127,17 @@ class LocationTracker private constructor(context: Context) {
             Looper.getMainLooper()
         )
 
+        _driveStartedAt.value = System.currentTimeMillis()
         _isDriving.value = true
+
+        DriveRecordingService.start(appContext)
     }
 
     /**
-     * Stops the tracking and polling of location data.
+     * Stops the tracking and polling of location data, and removes the recording notification.
      *
      * @author  Rajdeep Chowdhury
+     * @author  Farah Lariani
      */
     fun stopTracking() {
         locationCallback?.let {
@@ -133,6 +146,9 @@ class LocationTracker private constructor(context: Context) {
 
         locationCallback = null
         _isDriving.value = false
+        _driveStartedAt.value = null
+
+        DriveRecordingService.stop(appContext)
     }
 
     /**
