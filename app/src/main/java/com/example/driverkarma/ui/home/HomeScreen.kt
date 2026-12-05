@@ -608,7 +608,7 @@ private fun endDriving(
             return@launch
         }
 
-        val result = DriveRepository().uploadDrive(userId, gpxFile)
+        val result = DriveRepository().uploadDrive(userId, gpxFile, distanceMeters)
 
         if (result != null) {
             score.intValue = result.score
