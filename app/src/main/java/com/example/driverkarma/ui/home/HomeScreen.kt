@@ -1,21 +1,33 @@
 package com.example.driverkarma.ui.home
 
 import android.Manifest
+import android.app.Activity
 import android.content.Context
+import android.content.ContextWrapper
 import android.content.pm.PackageManager
+import android.os.Build
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.ActivityResultLauncher
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -26,6 +38,7 @@ import androidx.compose.material.icons.filled.AccountCircle
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.Scaffold
@@ -37,13 +50,18 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.MutableIntState
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.scale
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -52,12 +70,17 @@ import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.navigation.NavController
 import com.example.driverkarma.classes.GpxFileManager
+import com.example.driverkarma.classes.DriveRecordingService
 import com.example.driverkarma.classes.LocationTracker
 import com.example.driverkarma.classes.VoiceActions
 import com.example.driverkarma.data.UserSession
 import com.example.driverkarma.network.drive.DriveRepository
+import com.example.driverkarma.functions.formatElapsed
 import com.example.driverkarma.functions.getScoreHue
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.launch
 import com.example.driverkarma.ui.score.LATEST_SCORE
 
@@ -131,8 +154,12 @@ fun HomeScreen(
         contract = ActivityResultContracts.RequestMultiplePermissions()
     ) { permissions ->
 
+        //Checked directly, because sometimes only the notification permission was asked for
         val fineLocationGranted =
-            (permissions[Manifest.permission.ACCESS_FINE_LOCATION] == true)
+            ContextCompat.checkSelfPermission(
+                context,
+                Manifest.permission.ACCESS_FINE_LOCATION
+            ) == PackageManager.PERMISSION_GRANTED
 
         if (fineLocationGranted && pendingVoiceStart) {
             locationTracker.startTracking()
@@ -140,7 +167,12 @@ fun HomeScreen(
 
         pendingVoiceStart = false
 
-        if (!fineLocationGranted) {
+        //The drive started before or during this request, so get out of the driver's way now
+        if (locationTracker.isDriving.value) {
+            minimizeApp(context, coroutineScope)
+        }
+
+        if (Manifest.permission.ACCESS_FINE_LOCATION in permissions && !fineLocationGranted) {
             Toast.makeText(
                 context,
                 "Precise location permission is required.",
@@ -170,6 +202,7 @@ fun HomeScreen(
                         "Driving session started by voice command.",
                         Toast.LENGTH_SHORT
                     ).show()
+                    minimizeApp(context, coroutineScope)
                 } else {
                     pendingVoiceStart = true
                     locationPermissionLauncher.launch(
@@ -181,7 +214,8 @@ fun HomeScreen(
                 }
             }
 
-            VoiceActions.END_DRIVING -> {
+            //The recording notification's End drive button ends the drive the same way
+            VoiceActions.END_DRIVING, VoiceActions.END_DRIVING_FROM_NOTIFICATION -> {
                 if (locationTracker.isDriving.value) {
                     endDriving(
                         score,
@@ -192,7 +226,11 @@ fun HomeScreen(
                     )
                     Toast.makeText(
                         context,
-                        "Driving session stopped by voice command.",
+                        if (voiceAction == VoiceActions.END_DRIVING) {
+                            "Driving session stopped by voice command."
+                        } else {
+                            "Driving session ended."
+                        },
                         Toast.LENGTH_SHORT
                     ).show()
                 } else {
@@ -238,7 +276,8 @@ fun HomeScreen(
                             startDriving(
                                 context,
                                 locationPermissionLauncher,
-                                locationTracker
+                                locationTracker,
+                                coroutineScope
                             )
                         },
                         onEndDriving = {
@@ -262,11 +301,16 @@ fun HomeScreen(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.Center
             ) {
-                Row(Modifier.padding(0.dp, 8.dp)) {
-                    MutableScoreRing(score)
-                }
-                Row {
-                    ViewScoringButton(navController)
+                if (isDriving) {
+                    //Shown until the drive is stopped by the button, the notification or Google Assistant
+                    RecordingPulse(locationTracker)
+                } else {
+                    Row(Modifier.padding(0.dp, 8.dp)) {
+                        MutableScoreRing(score)
+                    }
+                    Row {
+                        ViewScoringButton(navController)
+                    }
                 }
             }
         },
@@ -314,6 +358,128 @@ private fun MutableScoreRing(score: MutableIntState) {
         }
 
         Text(text = score.intValue.toString())
+    }
+}
+
+/**
+ * The red used while a drive is being recorded. Matches the notification's progress bar.
+ */
+private val RecordingRed = Color(0xFFD32F2F)
+
+/**
+ * Shown in place of the score ring while a drive is being recorded: a red circle that
+ * pulses outwards, with the running time and distance inside, and a moving progress line.
+ *
+ * @param locationTracker   The tracker recording the drive
+ *
+ * @author  Farah Lariani
+ */
+@Composable
+private fun RecordingPulse(locationTracker: LocationTracker) {
+    val startedAt by locationTracker.driveStartedAt.collectAsState()
+
+    var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
+    var distanceMeters by remember { mutableFloatStateOf(0f) }
+
+    //Refresh the timer and distance every second while recording
+    LaunchedEffect(startedAt) {
+        while (true) {
+            now = System.currentTimeMillis()
+            distanceMeters = locationTracker.getTotalDistanceMeters()
+            delay(1000)
+        }
+    }
+
+    val pulse = rememberInfiniteTransition(label = "recordingPulse")
+
+    //A ring that grows out of the circle and fades away, over and over
+    val ringScale by pulse.animateFloat(
+        initialValue = 1f,
+        targetValue = 1.3f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(1200),
+            repeatMode = RepeatMode.Restart
+        ),
+        label = "ringScale"
+    )
+    val ringAlpha by pulse.animateFloat(
+        initialValue = 0.6f,
+        targetValue = 0f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(1200),
+            repeatMode = RepeatMode.Restart
+        ),
+        label = "ringAlpha"
+    )
+
+    //"REC" blinks slowly
+    val recAlpha by pulse.animateFloat(
+        initialValue = 1f,
+        targetValue = 0.3f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(800),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "recAlpha"
+    )
+
+    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+        Box(
+            modifier = Modifier.size(240.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(180.dp)
+                    .scale(ringScale)
+                    .alpha(ringAlpha)
+                    .background(RecordingRed, CircleShape)
+            )
+            Box(
+                modifier = Modifier
+                    .size(180.dp)
+                    .background(RecordingRed, CircleShape),
+                contentAlignment = Alignment.Center
+            ) {
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Text(
+                        text = "REC",
+                        color = Color.White,
+                        style = MaterialTheme.typography.labelLarge,
+                        modifier = Modifier.alpha(recAlpha)
+                    )
+                    Text(
+                        text = formatElapsed(now - (startedAt ?: now)),
+                        color = Color.White,
+                        style = MaterialTheme.typography.headlineMedium
+                    )
+                    Text(
+                        text = "%.1f km".format(distanceMeters / 1000f),
+                        color = Color.White,
+                        style = MaterialTheme.typography.bodyLarge
+                    )
+                }
+            }
+        }
+
+        Text(
+            text = "Recording drive",
+            style = MaterialTheme.typography.titleMedium
+        )
+
+        Text(
+            text = "Press End Driving Session, or say \"Hey Google, end driving in DriverKarma\".",
+            style = MaterialTheme.typography.bodySmall,
+            textAlign = TextAlign.Center,
+            modifier = Modifier.padding(horizontal = 32.dp, vertical = 4.dp)
+        )
+
+        Spacer(modifier = Modifier.height(12.dp))
+
+        LinearProgressIndicator(
+            modifier = Modifier.fillMaxWidth(0.7f),
+            color = RecordingRed
+        )
     }
 }
 
@@ -528,17 +694,23 @@ private fun goToViewScoresScreen(navController: NavController) {
 
 /**
  * Checks for required permissions and starts a driving session if permissions are granted.
+ * Also asks to show notifications, so the recording notification appears on Android 13+.
+ * The drive records either way. Once it's recording the app goes to the background,
+ * and the notification and status bar chip show the drive is still running.
  *
  * @param context   The context instance
- * @param locationPermissionLauncher    The way that location permissions are gotten
+ * @param locationPermissionLauncher    The way that location and notification permissions are gotten
  * @param locationTracker   The location tracker object being used to track location
+ * @param coroutineScope    Used to wait for the recording service before minimizing
  *
  * @author  Rajdeep Chowdhury
+ * @author  Farah Lariani
  */
 private fun startDriving(
     context: Context,
     locationPermissionLauncher: ActivityResultLauncher<Array<String>>,
-    locationTracker: LocationTracker
+    locationTracker: LocationTracker,
+    coroutineScope: CoroutineScope
 ) {
     val fineLocationGranted =
         ContextCompat.checkSelfPermission(
@@ -548,14 +720,81 @@ private fun startDriving(
 
     if (fineLocationGranted) {
         locationTracker.startTracking()
+
+        val missingNotificationPermission = missingNotificationPermission(context)
+        if (missingNotificationPermission.isNotEmpty()) {
+            //The app is minimized once the driver answers, in the permission callback
+            locationPermissionLauncher.launch(missingNotificationPermission)
+        } else {
+            minimizeApp(context, coroutineScope)
+        }
     } else {
         locationPermissionLauncher.launch(
             arrayOf(
                 Manifest.permission.ACCESS_FINE_LOCATION,
                 Manifest.permission.ACCESS_COARSE_LOCATION
-            )
+            ) + missingNotificationPermission(context)
         )
     }
+}
+
+/**
+ * Sends the app to the background, like pressing Home. The app keeps running,
+ * so the drive keeps recording in DriveRecordingService.
+ * Waits (up to 3 seconds) for the service to be running first, since Android only
+ * keeps location coming to it if it started while the app was on screen.
+ *
+ * @param context   The context instance, normally the activity
+ * @param coroutineScope    Used to wait for the service without blocking the screen
+ *
+ * @author  Farah Lariani
+ */
+private fun minimizeApp(context: Context, coroutineScope: CoroutineScope) {
+    coroutineScope.launch {
+        withTimeoutOrNull(3_000) {
+            DriveRecordingService.isRunning.first { it }
+        }
+        moveTaskToBack(context)
+    }
+}
+
+/**
+ * Finds the activity behind a Compose context and moves its task to the back.
+ *
+ * @param context   The context instance, normally the activity
+ *
+ * @author  Farah Lariani
+ */
+private fun moveTaskToBack(context: Context) {
+    var current: Context? = context
+    while (current is ContextWrapper) {
+        if (current is Activity) {
+            current.moveTaskToBack(true)
+            return
+        }
+        current = current.baseContext
+    }
+}
+
+/**
+ * Android 13+ needs permission before the app can show notifications.
+ *
+ * @param context   The context instance
+ * @return          The notification permission if it still has to be asked for, otherwise nothing
+ *
+ * @author  Farah Lariani
+ */
+private fun missingNotificationPermission(context: Context): Array<String> {
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
+        return emptyArray()
+    }
+
+    val granted = ContextCompat.checkSelfPermission(
+        context,
+        Manifest.permission.POST_NOTIFICATIONS
+    ) == PackageManager.PERMISSION_GRANTED
+
+    return if (granted) emptyArray() else arrayOf(Manifest.permission.POST_NOTIFICATIONS)
 }
 
 /**

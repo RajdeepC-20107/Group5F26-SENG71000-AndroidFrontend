@@ -12,4 +12,7 @@ object VoiceActions {
 
     /** Matches the END_DRIVING shortcut ID in res/xml/shortcuts.xml. */
     const val END_DRIVING = "END_DRIVING"
+
+    /** Sent by the End drive button on the recording notification. Not a voice command. */
+    const val END_DRIVING_FROM_NOTIFICATION = "END_DRIVING_FROM_NOTIFICATION"
 }

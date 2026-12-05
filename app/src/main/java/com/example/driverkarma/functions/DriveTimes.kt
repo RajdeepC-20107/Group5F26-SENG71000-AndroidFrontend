@@ -58,3 +58,24 @@ fun driveDurationMinutes(startTime: String?, endTime: String?): Int? {
 
     return if (minutes < 0) null else minutes.toInt()
 }
+
+/**
+ * Formats how long a drive has been running, e.g. "4:07" or "1:02:45".
+ *
+ * @param millis    The time since the drive started, in milliseconds
+ * @return          Minutes and seconds, with hours in front once the drive passes an hour
+ *
+ * @author  Farah Lariani
+ */
+fun formatElapsed(millis: Long): String {
+    val totalSeconds = (millis / 1000).coerceAtLeast(0)
+    val hours = totalSeconds / 3600
+    val minutes = (totalSeconds % 3600) / 60
+    val seconds = totalSeconds % 60
+
+    return if (hours > 0) {
+        String.format(Locale.US, "%d:%02d:%02d", hours, minutes, seconds)
+    } else {
+        String.format(Locale.US, "%d:%02d", minutes, seconds)
+    }
+}
