@@ -94,7 +94,7 @@ object DriveFinisher {
         }
         val userId = UserSession.userId ?: return Result.NotSignedIn
 
-        val response = DriveRepository().uploadDrive(userId, gpxFile, distanceMeters)
+        val response = DriveRepository().uploadDrive(userId, gpxFile)
             ?: return Result.UploadFailed
 
         UserSession.profileScore = response.profileScore ?: UserSession.profileScore
