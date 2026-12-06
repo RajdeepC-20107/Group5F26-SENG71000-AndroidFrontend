@@ -36,6 +36,7 @@ import androidx.compose.material.icons.automirrored.filled.Logout
 import androidx.compose.material.icons.filled.AccessTime
 import androidx.compose.material.icons.filled.AccountCircle
 import androidx.compose.material.icons.filled.DirectionsCar
+import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ButtonDefaults
@@ -43,6 +44,7 @@ import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.Scaffold
@@ -51,6 +53,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.MutableIntState
 import androidx.compose.runtime.collectAsState
@@ -66,7 +69,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.scale
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -78,7 +80,7 @@ import com.example.driverkarma.classes.AutoDriveDetector
 import com.example.driverkarma.classes.DriveFinisher
 import com.example.driverkarma.classes.DriveRecordingService
 import com.example.driverkarma.classes.LocationTracker
-import com.example.driverkarma.classes.VoiceActions
+import com.example.driverkarma.classes.DriveActions
 import com.example.driverkarma.data.UserSession
 import com.example.driverkarma.functions.formatElapsed
 import com.example.driverkarma.functions.getScoreHue
@@ -87,14 +89,16 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.launch
+import com.example.driverkarma.classes.VoiceCommand
+import com.example.driverkarma.classes.VoiceCommandListener
 import com.example.driverkarma.ui.score.LATEST_SCORE
 
 /**
  * The app's home screen.
  *
  * @param navController The navigation controller used to navigate to other screens.
- * @param voiceAction   The App Action feature requested through a voice command, if any
- * @param onVoiceActionHandled  Called after the command has been applied
+ * @param driveAction   The start/end command sent by a notification, if any
+ * @param onDriveActionHandled  Called after the command has been applied
  *
  * @author  Rajdeep Chowdhury
  */
@@ -102,8 +106,8 @@ import com.example.driverkarma.ui.score.LATEST_SCORE
 @OptIn(ExperimentalMaterial3Api::class)
 fun HomeScreen(
     navController: NavController,
-    voiceAction: String? = null,
-    onVoiceActionHandled: () -> Unit = {}
+    driveAction: String? = null,
+    onDriveActionHandled: () -> Unit = {}
 ) {
     //The score of the user's most recent driving session
     val score = remember {
@@ -114,7 +118,7 @@ fun HomeScreen(
     val context = LocalContext.current
 
     //The location tracker object instance used for location tracking.
-    //A single instance is shared so voice commands can control an active session.
+    //A single instance is shared so notifications and auto-detect can control an active session.
     val locationTracker = remember {
         LocationTracker.getInstance(context)
     }
@@ -141,8 +145,8 @@ fun HomeScreen(
     //Coroutine that is launched upon ending a drive session
     val coroutineScope = rememberCoroutineScope()
 
-    //Whether a voice start command is waiting on location permission.
-    var pendingVoiceStart by remember { mutableStateOf(false) }
+    //Whether a start from a notification is waiting on location permission.
+    var pendingStart by remember { mutableStateOf(false) }
 
     //The permission launcher that asks for precise location permission
     val locationPermissionLauncher = rememberLauncherForActivityResult(
@@ -156,11 +160,11 @@ fun HomeScreen(
                 Manifest.permission.ACCESS_FINE_LOCATION
             ) == PackageManager.PERMISSION_GRANTED
 
-        if (fineLocationGranted && pendingVoiceStart) {
+        if (fineLocationGranted && pendingStart) {
             locationTracker.startTracking()
         }
 
-        pendingVoiceStart = false
+        pendingStart = false
 
         //The drive started before or during this request, so get out of the driver's way now
         if (locationTracker.isDriving.value) {
@@ -242,15 +246,71 @@ fun HomeScreen(
         }
     }
 
-    //Apply a start/stop command received from Gemini / Google Assistant.
-    LaunchedEffect(voiceAction) {
-        if (voiceAction == null) {
+    //Push-to-talk: the mic button listens once for "start driving" or "stop"
+    val voiceListener = remember {
+        VoiceCommandListener(
+            context,
+            onCommand = { command ->
+                val driving = locationTracker.isDriving.value
+                if (command == VoiceCommand.START && !driving) {
+                    Toast.makeText(context, "Starting your drive.", Toast.LENGTH_SHORT).show()
+                    startDriving(
+                        context,
+                        locationPermissionLauncher,
+                        locationTracker,
+                        coroutineScope
+                    )
+                } else if (command == VoiceCommand.STOP && driving) {
+                    endDriving(score, coroutineScope, context)
+                    Toast.makeText(context, "Driving session ended.", Toast.LENGTH_SHORT).show()
+                } else {
+                    Toast.makeText(
+                        context,
+                        if (driving) "A drive is already recording." else "No driving session is active.",
+                        Toast.LENGTH_SHORT
+                    ).show()
+                }
+            },
+            onNotUnderstood = {
+                Toast.makeText(
+                    context,
+                    "Didn't catch that. Say \"start driving\" or \"stop\".",
+                    Toast.LENGTH_SHORT
+                ).show()
+            }
+        )
+    }
+    val voiceListening by voiceListener.listening.collectAsState()
+
+    //Free the microphone when the screen goes away
+    DisposableEffect(Unit) {
+        onDispose { voiceListener.release() }
+    }
+
+    //Asks for the microphone the first time the mic button is tapped
+    val micPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) {
+            voiceListener.listenOnce()
+        } else {
+            Toast.makeText(
+                context,
+                "Voice commands need the microphone.",
+                Toast.LENGTH_LONG
+            ).show()
+        }
+    }
+
+    //Apply a start/end command from one of the app's notifications
+    LaunchedEffect(driveAction) {
+        if (driveAction == null) {
             return@LaunchedEffect
         }
 
-        when (voiceAction) {
-            //The "Looks like you're driving" notification starts the drive the same way
-            VoiceActions.START_DRIVING, VoiceActions.START_DRIVING_FROM_DETECTION -> {
+        when (driveAction) {
+            //Tapping "Looks like you're driving" starts the drive
+            DriveActions.START_DRIVING_FROM_DETECTION -> {
                 val fineLocationGranted =
                     ContextCompat.checkSelfPermission(
                         context,
@@ -261,16 +321,12 @@ fun HomeScreen(
                     locationTracker.startTracking()
                     Toast.makeText(
                         context,
-                        if (voiceAction == VoiceActions.START_DRIVING) {
-                            "Driving session started by voice command."
-                        } else {
-                            "Driving session started."
-                        },
+                        "Driving session started.",
                         Toast.LENGTH_SHORT
                     ).show()
                     minimizeApp(context, coroutineScope)
                 } else {
-                    pendingVoiceStart = true
+                    pendingStart = true
                     locationPermissionLauncher.launch(
                         arrayOf(
                             Manifest.permission.ACCESS_FINE_LOCATION,
@@ -280,8 +336,8 @@ fun HomeScreen(
                 }
             }
 
-            //The recording notification's End drive button ends the drive the same way
-            VoiceActions.END_DRIVING, VoiceActions.END_DRIVING_FROM_NOTIFICATION -> {
+            //The recording notification's End drive button ends the drive
+            DriveActions.END_DRIVING_FROM_NOTIFICATION -> {
                 if (locationTracker.isDriving.value) {
                     endDriving(
                         score,
@@ -290,11 +346,7 @@ fun HomeScreen(
                     )
                     Toast.makeText(
                         context,
-                        if (voiceAction == VoiceActions.END_DRIVING) {
-                            "Driving session stopped by voice command."
-                        } else {
-                            "Driving session ended."
-                        },
+                        "Driving session ended.",
                         Toast.LENGTH_SHORT
                     ).show()
                 } else {
@@ -307,7 +359,7 @@ fun HomeScreen(
             }
         }
 
-        onVoiceActionHandled()
+        onDriveActionHandled()
     }
 
     //The scaffold which the visual application lives on.
@@ -317,6 +369,20 @@ fun HomeScreen(
             TopAppBar(
                 title = { Text("Driver Karma") },
                 actions = {
+                    VoiceButton(
+                        listening = voiceListening,
+                        onClick = {
+                            if (!VoiceCommandListener.hasMicPermission(context)) {
+                                micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                            } else if (!voiceListener.listenOnce()) {
+                                Toast.makeText(
+                                    context,
+                                    "Speech recognition isn't available on this phone.",
+                                    Toast.LENGTH_LONG
+                                ).show()
+                            }
+                        }
+                    )
                     ViewScoresButton(navController)
                     SignOutButton(
                         enabled = !isDriving,
@@ -394,7 +460,7 @@ fun HomeScreen(
                 verticalArrangement = Arrangement.Center
             ) {
                 if (isDriving) {
-                    //Shown until the drive is stopped by the button, the notification or Google Assistant
+                    //Shown until the drive is stopped by the button, the notification or auto-detect
                     RecordingPulse(locationTracker)
                 } else {
                     Row(Modifier.padding(0.dp, 8.dp)) {
@@ -559,18 +625,31 @@ private fun RecordingPulse(locationTracker: LocationTracker) {
             style = MaterialTheme.typography.titleMedium
         )
 
-        Text(
-            text = "Press End Driving Session, or say \"Hey Google, end driving in DriverKarma\".",
-            style = MaterialTheme.typography.bodySmall,
-            textAlign = TextAlign.Center,
-            modifier = Modifier.padding(horizontal = 32.dp, vertical = 4.dp)
-        )
-
         Spacer(modifier = Modifier.height(12.dp))
 
         LinearProgressIndicator(
             modifier = Modifier.fillMaxWidth(0.7f),
             color = RecordingRed
+        )
+    }
+}
+
+/**
+ * The mic button in the top bar. Tap it and say "start driving" or "stop".
+ * Turns red while it's listening.
+ *
+ * @param listening Whether it's listening right now
+ * @param onClick   Called when the button is tapped
+ *
+ * @author  Farah Lariani
+ */
+@Composable
+private fun VoiceButton(listening: Boolean, onClick: () -> Unit) {
+    IconButton(onClick = onClick) {
+        Icon(
+            imageVector = Icons.Default.Mic,
+            contentDescription = if (listening) "Listening" else "Voice command",
+            tint = if (listening) RecordingRed else LocalContentColor.current
         )
     }
 }
@@ -622,8 +701,7 @@ private fun OptionsMenu(autoDetect: Boolean, onAutoDetectChange: (Boolean) -> Un
 }
 
 /**
- * The button used to start and end driving sessions. Voice commands can
- * perform the same actions through Gemini / Google Assistant.
+ * The button used to start and end driving sessions.
  *
  * @param isDriving Whether a driving session is currently being tracked
  * @param onStartDriving    The function that must run upon pressing the button to start driving.

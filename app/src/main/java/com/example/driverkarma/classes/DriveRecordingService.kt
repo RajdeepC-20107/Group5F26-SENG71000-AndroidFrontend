@@ -322,13 +322,13 @@ class DriveRecordingService : Service() {
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
         )
 
-        // End drive goes through the same path as the "end driving" voice command,
-        // so the drive is uploaded and scored exactly like the in-app button
+        // End drive goes through the home screen, so the drive is uploaded and
+        // scored exactly like the in-app button
         val endDrive = PendingIntent.getActivity(
             this,
             1,
             Intent(this, MainActivity::class.java)
-                .putExtra(VoiceActions.EXTRA_FEATURE, VoiceActions.END_DRIVING_FROM_NOTIFICATION),
+                .putExtra(DriveActions.EXTRA_FEATURE, DriveActions.END_DRIVING_FROM_NOTIFICATION),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
         )
 
