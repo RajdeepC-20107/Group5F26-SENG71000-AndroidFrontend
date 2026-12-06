@@ -66,7 +66,7 @@ class LocationTracker private constructor(context: Context) {
         private var instance: LocationTracker? = null
 
         /**
-         * Returns the single tracker shared by the UI and voice commands.
+         * Returns the single tracker shared by the UI, the notifications and auto-detect.
          */
         fun getInstance(context: Context): LocationTracker =
             instance ?: synchronized(this) {

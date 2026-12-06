@@ -564,7 +564,7 @@ object AutoDriveDetector {
             2,
             Intent(context, MainActivity::class.java)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                .putExtra(VoiceActions.EXTRA_FEATURE, VoiceActions.START_DRIVING_FROM_DETECTION),
+                .putExtra(DriveActions.EXTRA_FEATURE, DriveActions.START_DRIVING_FROM_DETECTION),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
         )
 

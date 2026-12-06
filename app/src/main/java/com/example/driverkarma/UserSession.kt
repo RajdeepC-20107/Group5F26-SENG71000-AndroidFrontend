@@ -51,7 +51,7 @@ object UserSession {
     }
 
     /**
-     * Persists the current driver so a voice command can reach the home screen
+     * Persists the current driver so a notification can reach the home screen
      * without forcing another login after the app is relaunched.
      */
     fun save(context: Context) {

@@ -15,7 +15,7 @@ import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
-import com.example.driverkarma.classes.VoiceActions
+import com.example.driverkarma.classes.DriveActions
 import com.example.driverkarma.ui.score.LATEST_SCORE
 import com.example.driverkarma.data.UserSession
 import com.example.driverkarma.ui.home.HomeScreen
@@ -28,25 +28,25 @@ import com.example.driverkarma.ui.viewScores.ViewScoresScreen
 class MainActivity : ComponentActivity() {
 
     /**
-     * The most recent voice action. Cleared once the home screen has handled it.
+     * The most recent start/end command from a notification. Cleared once the home screen has handled it.
      */
-    private val voiceAction = mutableStateOf<String?>(null)
+    private val driveAction = mutableStateOf<String?>(null)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         getLocalNetworkPermission(this)
 
-        //Restore the driver so an App Action can reach the home screen directly.
+        //Restore the driver so a notification can reach the home screen directly.
         UserSession.restore(applicationContext)
 
-        voiceAction.value = intent.getStringExtra(VoiceActions.EXTRA_FEATURE)
+        driveAction.value = intent.getStringExtra(DriveActions.EXTRA_FEATURE)
 
         setContent {
             MaterialTheme {
                 AppNavController(
                     startDestination = if (UserSession.isLoggedIn) "home" else "login",
-                    voiceAction = voiceAction.value,
-                    onVoiceActionHandled = { voiceAction.value = null }
+                    driveAction = driveAction.value,
+                    onDriveActionHandled = { driveAction.value = null }
                 )
             }
         }
@@ -55,7 +55,7 @@ class MainActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
-        voiceAction.value = intent.getStringExtra(VoiceActions.EXTRA_FEATURE)
+        driveAction.value = intent.getStringExtra(DriveActions.EXTRA_FEATURE)
     }
 }
 
@@ -63,8 +63,8 @@ class MainActivity : ComponentActivity() {
  * The navigation controller composable used by the entire app.
  *
  * @param startDestination  "home" when a driver is already signed in, otherwise "login"
- * @param voiceAction   The App Action feature requested by the user's voice command
- * @param onVoiceActionHandled  Called after the home screen has applied the command
+ * @param driveAction   The start/end command sent by a notification, if any
+ * @param onDriveActionHandled  Called after the home screen has applied the command
  *
  * @author  Rajdeep Chowdhury
  * @author  Sifan Terefe
@@ -72,8 +72,8 @@ class MainActivity : ComponentActivity() {
 @Composable
 private fun AppNavController(
     startDestination: String,
-    voiceAction: String?,
-    onVoiceActionHandled: () -> Unit
+    driveAction: String?,
+    onDriveActionHandled: () -> Unit
 ) {
     val nav = rememberNavController()
     val context = LocalContext.current
@@ -98,8 +98,8 @@ private fun AppNavController(
         composable("home") {
             HomeScreen(
                 navController = nav,
-                voiceAction = voiceAction,
-                onVoiceActionHandled = onVoiceActionHandled
+                driveAction = driveAction,
+                onDriveActionHandled = onDriveActionHandled
             )
         }
 
