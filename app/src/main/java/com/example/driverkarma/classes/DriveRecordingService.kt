@@ -58,6 +58,11 @@ class DriveRecordingService : Service() {
 
     companion object {
         private const val CHANNEL_ID = "drive_recording_live"
+
+        /**
+         * A separate, minimized channel for "Auto-detect is on", so watching stays out of the way.
+         */
+        private const val WATCHING_CHANNEL_ID = "auto_detect_watching"
         private const val NOTIFICATION_ID = 1
 
         /**
@@ -85,11 +90,18 @@ class DriveRecordingService : Service() {
         private const val UPDATE_INTERVAL_MS = 5_000L
 
         /**
-         * Starts the service. Called by [LocationTracker] when a drive starts.
+         * Starts the service. Called by [LocationTracker] when a drive starts, and by the
+         * home screen when auto-detect is on. If it's already running (watching for a drive)
+         * it switches to recording by itself, so it isn't started again from the background,
+         * which Android doesn't allow.
          *
          * @param context   Any context in the app
          */
         fun start(context: Context) {
+            if (_isRunning.value) {
+                return
+            }
+
             try {
                 ContextCompat.startForegroundService(
                     context,
@@ -103,11 +115,16 @@ class DriveRecordingService : Service() {
         }
 
         /**
-         * Stops the service and removes its notification. Called by [LocationTracker] when a drive ends.
+         * Stops the service and removes its notification. Called by [LocationTracker] when a
+         * drive ends, and by the home screen when auto-detect is turned off. With auto-detect
+         * on it keeps running and goes back to watching for the next drive.
          *
          * @param context   Any context in the app
          */
         fun stop(context: Context) {
+            if (AutoDriveDetector.enabled.value) {
+                return
+            }
             context.stopService(Intent(context, DriveRecordingService::class.java))
         }
     }
@@ -116,6 +133,7 @@ class DriveRecordingService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         val tracker = LocationTracker.getInstance(this)
+        AutoDriveDetector.load(this)
         createChannel()
 
         try {
@@ -138,26 +156,71 @@ class DriveRecordingService : Service() {
 
         _isRunning.value = true
 
-        // The drive may have ended before the service got going
-        if (!tracker.isDriving.value) {
+        // Nothing to do: no drive and auto-detect is off
+        if (!tracker.isDriving.value && !AutoDriveDetector.enabled.value) {
             stopSelf()
             return START_NOT_STICKY
         }
 
         updates?.cancel()
         updates = scope.launch {
+            // Switch between watching and recording as soon as a drive starts or ends
+            launch {
+                var wasDriving = tracker.isDriving.value
+                tracker.isDriving.collect { driving ->
+                    if (wasDriving && !driving) {
+                        AutoDriveDetector.onDriveEnded()
+                    }
+                    wasDriving = driving
+
+                    if (driving) {
+                        AutoDriveDetector.stopWatching(this@DriveRecordingService)
+                    } else if (AutoDriveDetector.enabled.value) {
+                        AutoDriveDetector.startWatching(this@DriveRecordingService)
+                    }
+                    refreshNotification(tracker)
+                }
+            }
+
+            // Start recording when auto-detect sees a drive, even with the app minimized.
+            // The service is already running with location access, so this is allowed.
+            launch {
+                AutoDriveDetector.startRequests.collect {
+                    val locationAllowed = ContextCompat.checkSelfPermission(
+                        this@DriveRecordingService,
+                        Manifest.permission.ACCESS_FINE_LOCATION
+                    ) == PackageManager.PERMISSION_GRANTED
+
+                    if (!tracker.isDriving.value && locationAllowed) {
+                        try {
+                            tracker.startTracking()
+                        } catch (e: SecurityException) {
+                            // The permission was taken away in Settings at that exact moment
+                            Log.e("DriverKarma", "Location permission missing, drive not started", e)
+                        }
+                    }
+                }
+            }
+
             while (isActive) {
                 delay(UPDATE_INTERVAL_MS)
 
                 if (!tracker.isDriving.value) {
-                    stopSelf()
-                    break
+                    // Watching for a drive. Stop once auto-detect is turned off.
+                    if (!AutoDriveDetector.enabled.value) {
+                        stopSelf()
+                        break
+                    }
+                    continue
                 }
 
-                if (canPostNotifications()) {
-                    getSystemService(NotificationManager::class.java)
-                        .notify(NOTIFICATION_ID, buildNotification(tracker))
+                // With auto-detect on, end the drive once the car has been stopped long enough
+                if (AutoDriveDetector.enabled.value && AutoDriveDetector.shouldAutoStop(tracker)) {
+                    DriveFinisher.finishInBackground(applicationContext, "Stopped for 100 seconds")
+                    continue
                 }
+
+                refreshNotification(tracker)
             }
         }
 
@@ -167,15 +230,61 @@ class DriveRecordingService : Service() {
 
     override fun onDestroy() {
         _isRunning.value = false
+        AutoDriveDetector.stopWatching(this)
         scope.cancel()
         super.onDestroy()
     }
 
     /**
-     * Creates the notification channel. Default importance so Android allows it as a
-     * Live Update, but with no sound, so starting a drive stays quiet.
+     * Shows the recording notification during a drive, or the quiet watching one otherwise.
+     */
+    private fun refreshNotification(tracker: LocationTracker) {
+        if (canPostNotifications()) {
+            getSystemService(NotificationManager::class.java)
+                .notify(NOTIFICATION_ID, buildNotification(tracker))
+        }
+    }
+
+    /**
+     * The "Auto-detect is on" notification shown while watching for a drive. Minimized,
+     * so it sits collapsed at the bottom of the shade with no status bar icon.
+     */
+    private fun buildWatchingNotification(): Notification {
+        val openApp = PendingIntent.getActivity(
+            this,
+            0,
+            Intent(this, MainActivity::class.java),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+        )
+
+        return NotificationCompat.Builder(this, WATCHING_CHANNEL_ID)
+            .setSmallIcon(R.drawable.ic_drive_recording)
+            .setContentTitle("Auto-detect is on")
+            .setContentText("Recording starts when you drive.")
+            .setOngoing(true)
+            .setOnlyAlertOnce(true)
+            .setSilent(true)
+            .setPriority(NotificationCompat.PRIORITY_MIN)
+            .setCategory(NotificationCompat.CATEGORY_SERVICE)
+            .setContentIntent(openApp)
+            .build()
+    }
+
+    /**
+     * Creates the notification channels. The recording one has default importance so
+     * Android allows it as a Live Update, but with no sound, so starting a drive stays quiet.
      */
     private fun createChannel() {
+        NotificationManagerCompat.from(this).createNotificationChannel(
+            NotificationChannelCompat.Builder(
+                WATCHING_CHANNEL_ID,
+                NotificationManagerCompat.IMPORTANCE_MIN
+            )
+                .setName("Auto-detect")
+                .setDescription("Shows while auto-detect is watching for a drive")
+                .build()
+        )
+
         val channel = NotificationChannelCompat.Builder(
             CHANNEL_ID,
             NotificationManagerCompat.IMPORTANCE_DEFAULT
@@ -198,6 +307,10 @@ class DriveRecordingService : Service() {
      * @return          The notification to show
      */
     private fun buildNotification(tracker: LocationTracker): Notification {
+        if (!tracker.isDriving.value) {
+            return buildWatchingNotification()
+        }
+
         val startedAt = tracker.driveStartedAt.value ?: System.currentTimeMillis()
         val distanceKm = tracker.getTotalDistanceMeters() / 1000f
 
