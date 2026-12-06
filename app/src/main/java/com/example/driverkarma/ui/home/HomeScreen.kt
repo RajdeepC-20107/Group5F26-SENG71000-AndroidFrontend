@@ -35,17 +35,25 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Logout
 import androidx.compose.material.icons.filled.AccessTime
 import androidx.compose.material.icons.filled.AccountCircle
+import androidx.compose.material.icons.filled.DirectionsCar
+import androidx.compose.material.icons.filled.Mic
+import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.MutableIntState
 import androidx.compose.runtime.collectAsState
@@ -61,7 +69,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.scale
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -69,12 +76,12 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.navigation.NavController
-import com.example.driverkarma.classes.GpxFileManager
+import com.example.driverkarma.classes.AutoDriveDetector
+import com.example.driverkarma.classes.DriveFinisher
 import com.example.driverkarma.classes.DriveRecordingService
 import com.example.driverkarma.classes.LocationTracker
-import com.example.driverkarma.classes.VoiceActions
+import com.example.driverkarma.classes.DriveActions
 import com.example.driverkarma.data.UserSession
-import com.example.driverkarma.network.drive.DriveRepository
 import com.example.driverkarma.functions.formatElapsed
 import com.example.driverkarma.functions.getScoreHue
 import kotlinx.coroutines.CoroutineScope
@@ -82,19 +89,16 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.launch
+import com.example.driverkarma.classes.VoiceCommand
+import com.example.driverkarma.classes.VoiceCommandListener
 import com.example.driverkarma.ui.score.LATEST_SCORE
-
-/**
- * Minimum travel, in metres, needed before a drive produces a saved score.
- */
-private const val MIN_DISTANCE_METERS = 150f
 
 /**
  * The app's home screen.
  *
  * @param navController The navigation controller used to navigate to other screens.
- * @param voiceAction   The App Action feature requested through a voice command, if any
- * @param onVoiceActionHandled  Called after the command has been applied
+ * @param driveAction   The start/end command sent by a notification, if any
+ * @param onDriveActionHandled  Called after the command has been applied
  *
  * @author  Rajdeep Chowdhury
  */
@@ -102,8 +106,8 @@ private const val MIN_DISTANCE_METERS = 150f
 @OptIn(ExperimentalMaterial3Api::class)
 fun HomeScreen(
     navController: NavController,
-    voiceAction: String? = null,
-    onVoiceActionHandled: () -> Unit = {}
+    driveAction: String? = null,
+    onDriveActionHandled: () -> Unit = {}
 ) {
     //The score of the user's most recent driving session
     val score = remember {
@@ -114,7 +118,7 @@ fun HomeScreen(
     val context = LocalContext.current
 
     //The location tracker object instance used for location tracking.
-    //A single instance is shared so voice commands can control an active session.
+    //A single instance is shared so notifications and auto-detect can control an active session.
     val locationTracker = remember {
         LocationTracker.getInstance(context)
     }
@@ -138,16 +142,11 @@ fun HomeScreen(
             }
         )
     }
-    //The gpx file manager object instance used to create .gpx files
-    val gpxFileManager = remember {
-        GpxFileManager()
-    }
-
     //Coroutine that is launched upon ending a drive session
     val coroutineScope = rememberCoroutineScope()
 
-    //Whether a voice start command is waiting on location permission.
-    var pendingVoiceStart by remember { mutableStateOf(false) }
+    //Whether a start from a notification is waiting on location permission.
+    var pendingStart by remember { mutableStateOf(false) }
 
     //The permission launcher that asks for precise location permission
     val locationPermissionLauncher = rememberLauncherForActivityResult(
@@ -161,11 +160,11 @@ fun HomeScreen(
                 Manifest.permission.ACCESS_FINE_LOCATION
             ) == PackageManager.PERMISSION_GRANTED
 
-        if (fineLocationGranted && pendingVoiceStart) {
+        if (fineLocationGranted && pendingStart) {
             locationTracker.startTracking()
         }
 
-        pendingVoiceStart = false
+        pendingStart = false
 
         //The drive started before or during this request, so get out of the driver's way now
         if (locationTracker.isDriving.value) {
@@ -181,14 +180,137 @@ fun HomeScreen(
         }
     }
 
-    //Apply a start/stop command received from Gemini / Google Assistant.
-    LaunchedEffect(voiceAction) {
-        if (voiceAction == null) {
+    //Whether "Auto-detect drives" is switched on
+    val autoDetect by AutoDriveDetector.enabled.collectAsState()
+
+    //Load the saved setting. With auto-detect on, renew the vehicle updates in case the
+    //phone restarted, and start watching for a drive in the background.
+    LaunchedEffect(Unit) {
+        AutoDriveDetector.load(context)
+        if (AutoDriveDetector.enabled.value) {
+            AutoDriveDetector.registerVehicleUpdates(context)
+            DriveRecordingService.start(context)
+        }
+    }
+
+    //Show the score of a drive that ended by itself while the app was in the background
+    val lastSaved by DriveFinisher.lastSaved.collectAsState()
+    LaunchedEffect(lastSaved) {
+        lastSaved?.let { score.intValue = it.score }
+    }
+
+    //Asks for what auto-detect needs: location for the speed check,
+    //and physical activity for knowing when the phone is in a vehicle
+    val autoDetectPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestMultiplePermissions()
+    ) {
+        val fineLocationGranted =
+            ContextCompat.checkSelfPermission(
+                context,
+                Manifest.permission.ACCESS_FINE_LOCATION
+            ) == PackageManager.PERMISSION_GRANTED
+
+        if (!fineLocationGranted) {
+            Toast.makeText(
+                context,
+                "Auto-detect needs precise location.",
+                Toast.LENGTH_LONG
+            ).show()
+            return@rememberLauncherForActivityResult
+        }
+
+        AutoDriveDetector.setEnabled(context, true)
+        DriveRecordingService.start(context)
+
+        Toast.makeText(
+            context,
+            if (AutoDriveDetector.hasActivityPermission(context)) {
+                "Auto-detect on"
+            } else {
+                "Auto-detect on, using speed only"
+            },
+            Toast.LENGTH_SHORT
+        ).show()
+    }
+
+    //The background service starts the drive when auto-detect sees one.
+    //If the app happens to be open, say so and get out of the driver's way.
+    LaunchedEffect(Unit) {
+        AutoDriveDetector.startRequests.collect {
+            Toast.makeText(
+                context,
+                "Drive detected. Recording started.",
+                Toast.LENGTH_SHORT
+            ).show()
+            minimizeApp(context, coroutineScope)
+        }
+    }
+
+    //Push-to-talk: the mic button listens once for "start driving" or "stop"
+    val voiceListener = remember {
+        VoiceCommandListener(
+            context,
+            onCommand = { command ->
+                val driving = locationTracker.isDriving.value
+                if (command == VoiceCommand.START && !driving) {
+                    Toast.makeText(context, "Starting your drive.", Toast.LENGTH_SHORT).show()
+                    startDriving(
+                        context,
+                        locationPermissionLauncher,
+                        locationTracker,
+                        coroutineScope
+                    )
+                } else if (command == VoiceCommand.STOP && driving) {
+                    endDriving(score, coroutineScope, context)
+                    Toast.makeText(context, "Driving session ended.", Toast.LENGTH_SHORT).show()
+                } else {
+                    Toast.makeText(
+                        context,
+                        if (driving) "A drive is already recording." else "No driving session is active.",
+                        Toast.LENGTH_SHORT
+                    ).show()
+                }
+            },
+            onNotUnderstood = {
+                Toast.makeText(
+                    context,
+                    "Didn't catch that. Say \"start driving\" or \"stop\".",
+                    Toast.LENGTH_SHORT
+                ).show()
+            }
+        )
+    }
+    val voiceListening by voiceListener.listening.collectAsState()
+
+    //Free the microphone when the screen goes away
+    DisposableEffect(Unit) {
+        onDispose { voiceListener.release() }
+    }
+
+    //Asks for the microphone the first time the mic button is tapped
+    val micPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) {
+            voiceListener.listenOnce()
+        } else {
+            Toast.makeText(
+                context,
+                "Voice commands need the microphone.",
+                Toast.LENGTH_LONG
+            ).show()
+        }
+    }
+
+    //Apply a start/end command from one of the app's notifications
+    LaunchedEffect(driveAction) {
+        if (driveAction == null) {
             return@LaunchedEffect
         }
 
-        when (voiceAction) {
-            VoiceActions.START_DRIVING -> {
+        when (driveAction) {
+            //Tapping "Looks like you're driving" starts the drive
+            DriveActions.START_DRIVING_FROM_DETECTION -> {
                 val fineLocationGranted =
                     ContextCompat.checkSelfPermission(
                         context,
@@ -199,12 +321,12 @@ fun HomeScreen(
                     locationTracker.startTracking()
                     Toast.makeText(
                         context,
-                        "Driving session started by voice command.",
+                        "Driving session started.",
                         Toast.LENGTH_SHORT
                     ).show()
                     minimizeApp(context, coroutineScope)
                 } else {
-                    pendingVoiceStart = true
+                    pendingStart = true
                     locationPermissionLauncher.launch(
                         arrayOf(
                             Manifest.permission.ACCESS_FINE_LOCATION,
@@ -214,23 +336,17 @@ fun HomeScreen(
                 }
             }
 
-            //The recording notification's End drive button ends the drive the same way
-            VoiceActions.END_DRIVING, VoiceActions.END_DRIVING_FROM_NOTIFICATION -> {
+            //The recording notification's End drive button ends the drive
+            DriveActions.END_DRIVING_FROM_NOTIFICATION -> {
                 if (locationTracker.isDriving.value) {
                     endDriving(
                         score,
-                        locationTracker,
-                        gpxFileManager,
                         coroutineScope,
                         context
                     )
                     Toast.makeText(
                         context,
-                        if (voiceAction == VoiceActions.END_DRIVING) {
-                            "Driving session stopped by voice command."
-                        } else {
-                            "Driving session ended."
-                        },
+                        "Driving session ended.",
                         Toast.LENGTH_SHORT
                     ).show()
                 } else {
@@ -243,7 +359,7 @@ fun HomeScreen(
             }
         }
 
-        onVoiceActionHandled()
+        onDriveActionHandled()
     }
 
     //The scaffold which the visual application lives on.
@@ -253,11 +369,55 @@ fun HomeScreen(
             TopAppBar(
                 title = { Text("Driver Karma") },
                 actions = {
+                    VoiceButton(
+                        listening = voiceListening,
+                        onClick = {
+                            if (!VoiceCommandListener.hasMicPermission(context)) {
+                                micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                            } else if (!voiceListener.listenOnce()) {
+                                Toast.makeText(
+                                    context,
+                                    "Speech recognition isn't available on this phone.",
+                                    Toast.LENGTH_LONG
+                                ).show()
+                            }
+                        }
+                    )
                     ViewScoresButton(navController)
                     SignOutButton(
                         enabled = !isDriving,
                         onClick = {
                             showSignOutDialog = true
+                        }
+                    )
+                    OptionsMenu(
+                        autoDetect = autoDetect,
+                        onAutoDetectChange = { on ->
+                            if (!on) {
+                                AutoDriveDetector.setEnabled(context, false)
+                                //Keep the service if a drive is recording, it stops when the drive ends
+                                if (!locationTracker.isDriving.value) {
+                                    DriveRecordingService.stop(context)
+                                }
+                                Toast.makeText(
+                                    context,
+                                    "Auto-detect off",
+                                    Toast.LENGTH_SHORT
+                                ).show()
+                            } else {
+                                val missing = missingAutoDetectPermissions(context)
+                                if (missing.isEmpty()) {
+                                    AutoDriveDetector.setEnabled(context, true)
+                                    DriveRecordingService.start(context)
+                                    Toast.makeText(
+                                        context,
+                                        "Auto-detect on",
+                                        Toast.LENGTH_SHORT
+                                    ).show()
+                                } else {
+                                    autoDetectPermissionLauncher.launch(missing)
+                                }
+                            }
                         }
                     )
                 }
@@ -283,8 +443,6 @@ fun HomeScreen(
                         onEndDriving = {
                             endDriving(
                                 score,
-                                locationTracker,
-                                gpxFileManager,
                                 coroutineScope,
                                 context
                             )
@@ -302,7 +460,7 @@ fun HomeScreen(
                 verticalArrangement = Arrangement.Center
             ) {
                 if (isDriving) {
-                    //Shown until the drive is stopped by the button, the notification or Google Assistant
+                    //Shown until the drive is stopped by the button, the notification or auto-detect
                     RecordingPulse(locationTracker)
                 } else {
                     Row(Modifier.padding(0.dp, 8.dp)) {
@@ -467,13 +625,6 @@ private fun RecordingPulse(locationTracker: LocationTracker) {
             style = MaterialTheme.typography.titleMedium
         )
 
-        Text(
-            text = "Press End Driving Session, or say \"Hey Google, end driving in DriverKarma\".",
-            style = MaterialTheme.typography.bodySmall,
-            textAlign = TextAlign.Center,
-            modifier = Modifier.padding(horizontal = 32.dp, vertical = 4.dp)
-        )
-
         Spacer(modifier = Modifier.height(12.dp))
 
         LinearProgressIndicator(
@@ -484,8 +635,73 @@ private fun RecordingPulse(locationTracker: LocationTracker) {
 }
 
 /**
- * The button used to start and end driving sessions. Voice commands can
- * perform the same actions through Gemini / Google Assistant.
+ * The mic button in the top bar. Tap it and say "start driving" or "stop".
+ * Turns red while it's listening.
+ *
+ * @param listening Whether it's listening right now
+ * @param onClick   Called when the button is tapped
+ *
+ * @author  Farah Lariani
+ */
+@Composable
+private fun VoiceButton(listening: Boolean, onClick: () -> Unit) {
+    IconButton(onClick = onClick) {
+        Icon(
+            imageVector = Icons.Default.Mic,
+            contentDescription = if (listening) "Listening" else "Voice command",
+            tint = if (listening) RecordingRed else LocalContentColor.current
+        )
+    }
+}
+
+/**
+ * The ⋮ menu at the end of the top bar. Holds the "Auto-detect drives" switch,
+ * so it's out of the way on the home screen.
+ *
+ * @param autoDetect    Whether auto-detect is on
+ * @param onAutoDetectChange    Called with the new value when the switch is flipped
+ *
+ * @author  Farah Lariani
+ */
+@Composable
+private fun OptionsMenu(autoDetect: Boolean, onAutoDetectChange: (Boolean) -> Unit) {
+    var expanded by remember { mutableStateOf(false) }
+
+    Box {
+        IconButton(onClick = { expanded = true }) {
+            Icon(
+                imageVector = Icons.Default.MoreVert,
+                contentDescription = "More options"
+            )
+        }
+
+        DropdownMenu(
+            expanded = expanded,
+            onDismissRequest = { expanded = false }
+        ) {
+            DropdownMenuItem(
+                text = { Text("Auto-detect drives") },
+                leadingIcon = {
+                    Icon(
+                        imageVector = Icons.Default.DirectionsCar,
+                        contentDescription = null
+                    )
+                },
+                trailingIcon = {
+                    //The whole row is tappable, so the switch only shows the state
+                    Switch(checked = autoDetect, onCheckedChange = null)
+                },
+                onClick = {
+                    expanded = false
+                    onAutoDetectChange(!autoDetect)
+                }
+            )
+        }
+    }
+}
+
+/**
+ * The button used to start and end driving sessions.
  *
  * @param isDriving Whether a driving session is currently being tracked
  * @param onStartDriving    The function that must run upon pressing the button to start driving.
@@ -766,14 +982,53 @@ private fun minimizeApp(context: Context, coroutineScope: CoroutineScope) {
  * @author  Farah Lariani
  */
 private fun moveTaskToBack(context: Context) {
+    findActivity(context)?.moveTaskToBack(true)
+}
+
+/**
+ * Finds the activity behind a Compose context.
+ *
+ * @param context   The context instance
+ * @return          The activity, or null if there isn't one
+ *
+ * @author  Farah Lariani
+ */
+private fun findActivity(context: Context): Activity? {
     var current: Context? = context
     while (current is ContextWrapper) {
         if (current is Activity) {
-            current.moveTaskToBack(true)
-            return
+            return current
         }
         current = current.baseContext
     }
+    return null
+}
+
+/**
+ * Permissions auto-detect still needs: precise location for the speed check,
+ * on Android 10+ physical activity for knowing when the phone is in a vehicle,
+ * and on Android 13+ notifications, so the driver can see a drive has started.
+ *
+ * @param context   The context instance
+ * @return          The permissions that haven't been granted yet
+ *
+ * @author  Farah Lariani
+ */
+private fun missingAutoDetectPermissions(context: Context): Array<String> {
+    val needed = mutableListOf(
+        Manifest.permission.ACCESS_FINE_LOCATION,
+        Manifest.permission.ACCESS_COARSE_LOCATION
+    )
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+        needed += Manifest.permission.ACTIVITY_RECOGNITION
+    }
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+        needed += Manifest.permission.POST_NOTIFICATIONS
+    }
+
+    return needed.filter {
+        ContextCompat.checkSelfPermission(context, it) != PackageManager.PERMISSION_GRANTED
+    }.toTypedArray()
 }
 
 /**
@@ -798,73 +1053,51 @@ private fun missingNotificationPermission(context: Context): Array<String> {
 }
 
 /**
- * Ends a driving session, assuming one was initially started. A score is only
- * generated and saved when the session actually covered some distance; an
- * accidental start/stop with no movement leaves the previous score untouched
- * and creates no GPX file.
+ * Ends the driving session and uploads it, then shows how it went.
+ * The saving itself is in [DriveFinisher], which auto-detect also uses.
  *
- * @param score The score that is being display on the home page
- * @param locationTracker   The location tracker object being used to track location
- * @param gpxFileManager    The gpx file manager object being used to write .gpx files
- * @param coroutineScope    The coroutine that will be launched upon the drive ending
- * @param context   The current Compose application context
+ * @param score The score shown on the home screen
+ * @param coroutineScope    The coroutine scope the upload runs in
+ * @param context   The context instance
  *
  * @author  Rajdeep Chowdhury
+ * @author  Farah Lariani
  */
 private fun endDriving(
     score: MutableIntState,
-    locationTracker: LocationTracker,
-    gpxFileManager: GpxFileManager,
     coroutineScope: CoroutineScope,
     context: Context
 ) {
-    locationTracker.stopTracking()
-
-    val distanceMeters = locationTracker.getTotalDistanceMeters()
-
-    if (distanceMeters < MIN_DISTANCE_METERS) {
-        Toast.makeText(
-            context,
-            "Not enough distance travelled (${MIN_DISTANCE_METERS}m). No score was generated.",
-            Toast.LENGTH_SHORT
-        ).show()
-        return
-    }
-
     coroutineScope.launch {
-        val gpxFile = gpxFileManager.createGpxFile(
-            context,
-            locationTracker.getLocations()
-        )
+        when (val result = DriveFinisher.finish(context)) {
+            DriveFinisher.Result.NotDriving -> Unit
 
-        val userId = UserSession.userId
-        if (userId == null) {
-            Toast.makeText(
+            DriveFinisher.Result.NoDistance -> Toast.makeText(
+                context,
+                "Not enough distance travelled (${DriveFinisher.MIN_DISTANCE_METERS}m). No score was generated.",
+                Toast.LENGTH_SHORT
+            ).show()
+
+            DriveFinisher.Result.NotSignedIn -> Toast.makeText(
                 context,
                 "Sign in again to save this drive.",
                 Toast.LENGTH_SHORT
             ).show()
-            return@launch
-        }
 
-        val result = DriveRepository().uploadDrive(userId, gpxFile)
-
-        if (result != null) {
-            score.intValue = result.score
-            UserSession.profileScore = result.profileScore ?: UserSession.profileScore
-            UserSession.save(context)
-
-            Toast.makeText(
-                context,
-                "Drive saved. Your score is ${result.score}.",
-                Toast.LENGTH_SHORT
-            ).show()
-        } else {
-            Toast.makeText(
+            DriveFinisher.Result.UploadFailed -> Toast.makeText(
                 context,
                 "Couldn't upload the drive. It's still saved on your phone.",
                 Toast.LENGTH_LONG
             ).show()
+
+            is DriveFinisher.Result.Saved -> {
+                score.intValue = result.response.score
+                Toast.makeText(
+                    context,
+                    "Drive saved. Your score is ${result.response.score}.",
+                    Toast.LENGTH_SHORT
+                ).show()
+            }
         }
     }
 }

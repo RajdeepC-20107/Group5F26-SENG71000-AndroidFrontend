@@ -67,7 +67,7 @@ class LocationTracker private constructor(context: Context) {
         private var instance: LocationTracker? = null
 
         /**
-         * Returns the single tracker shared by the UI and voice commands.
+         * Returns the single tracker shared by the UI, the notifications and auto-detect.
          */
         fun getInstance(context: Context): LocationTracker =
             instance ?: synchronized(this) {
@@ -170,8 +170,18 @@ class LocationTracker private constructor(context: Context) {
      *
      * @author  Rajdeep Chowdhury
      */
-    fun getTotalDistanceMeters(): Float {
-        val points = getLocations()
+    fun getTotalDistanceMeters(): Float = getTotalDistanceMeters(getLocations())
+
+    /**
+     * The same distance, for a given list of points. Used when the end of a drive is
+     * trimmed off after it ends by itself.
+     *
+     * @param points    The points to measure
+     *
+     * @author  Rajdeep Chowdhury
+     * @author  Farah Lariani
+     */
+    fun getTotalDistanceMeters(points: List<Location>): Float {
         if (points.size < 2) return 0f
 
         var total = 0f
