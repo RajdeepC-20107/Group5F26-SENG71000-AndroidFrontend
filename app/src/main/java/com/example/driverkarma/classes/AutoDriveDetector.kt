@@ -94,11 +94,11 @@ object AutoDriveDetector {
     private const val NOT_DRIVING_SPEED_KMH = 10f
 
     /**
-     * How long the car has to be stopped before the drive ends by itself: a minute and a half.
+     * How long the car has to be stopped before the drive ends by itself: 100 seconds.
      * Long enough for a red light or a drive-through queue, short enough that the drive
      * ends soon after parking.
      */
-    const val STOPPED_LIMIT_MS = 90_000L
+    const val STOPPED_LIMIT_MS = 100_000L
 
     /**
      * How far back to look when checking whether the phone really moved during a drive.
