@@ -216,7 +216,7 @@ class DriveRecordingService : Service() {
 
                 // With auto-detect on, end the drive once the car has been stopped long enough
                 if (AutoDriveDetector.enabled.value && AutoDriveDetector.shouldAutoStop(tracker)) {
-                    DriveFinisher.finishInBackground(applicationContext, "Stopped for 3 minutes")
+                    DriveFinisher.finishInBackground(applicationContext, "Stopped for 90 seconds")
                     continue
                 }
 

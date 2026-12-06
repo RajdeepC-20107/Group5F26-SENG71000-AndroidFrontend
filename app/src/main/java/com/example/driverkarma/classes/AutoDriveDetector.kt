@@ -94,9 +94,16 @@ object AutoDriveDetector {
     private const val NOT_DRIVING_SPEED_KMH = 10f
 
     /**
-     * How long the car has to be stopped before the drive ends by itself.
+     * How long the car has to be stopped before the drive ends by itself: a minute and a half.
+     * Long enough for a red light or a drive-through queue, short enough that the drive
+     * ends soon after parking.
      */
-    const val STOPPED_LIMIT_MS = 3 * 60_000L
+    const val STOPPED_LIMIT_MS = 90_000L
+
+    /**
+     * How far back to look when checking whether the phone really moved during a drive.
+     */
+    private const val BASELINE_MS = 5_000L
 
     private const val CHANNEL_ID = "drive_detection"
     private const val DETECTED_NOTIFICATION_ID = 2
@@ -304,7 +311,19 @@ object AutoDriveDetector {
      */
     fun shouldAutoStop(tracker: LocationTracker): Boolean {
         val startedAt = tracker.driveStartedAt.value ?: return false
-        return shouldAutoStop(startedAt, tracker.getLocations(), System.currentTimeMillis())
+        val points = tracker.getLocations()
+        val now = System.currentTimeMillis()
+
+        val lastDriving = lastDrivingIndex(points)?.let { maxOf(startedAt, points[it].time) } ?: startedAt
+        Log.d(
+            "DriverKarma",
+            "Auto-stop: %d s since driving speed (ends at %d s)".format(
+                (now - lastDriving) / 1000,
+                STOPPED_LIMIT_MS / 1000
+            )
+        )
+
+        return shouldAutoStop(startedAt, points, now)
     }
 
     /**
@@ -347,7 +366,7 @@ object AutoDriveDetector {
      */
     private fun lastDrivingIndex(points: List<Location>): Int? {
         for (i in points.indices.reversed()) {
-            if (speedKmh(points.getOrNull(i - 1), points[i]) >= NOT_DRIVING_SPEED_KMH) {
+            if (speedKmh(baselineFor(points, i), points[i]) >= NOT_DRIVING_SPEED_KMH) {
                 return i
             }
         }
@@ -355,21 +374,41 @@ object AutoDriveDetector {
     }
 
     /**
+     * The point to measure movement from: the latest one at least [BASELINE_MS] earlier.
+     * During a drive GPS sends a point every second, and one second of slow driving can be
+     * smaller than the GPS uncertainty, so a few seconds gives a fairer measure.
+     */
+    private fun baselineFor(points: List<Location>, index: Int): Location? {
+        if (index == 0) {
+            return null
+        }
+        val cutoff = points[index].time - BASELINE_MS
+        for (j in index - 1 downTo 0) {
+            if (points[j].time <= cutoff) {
+                return points[j]
+            }
+        }
+        return points[0]
+    }
+
+    /**
      * The speed at a point in km/h. Uses the speed GPS reports, or works it out from
      * the distance and time since the previous point when GPS doesn't report one
      * (the emulator's route playback, for example). Movement smaller than the GPS's
-     * own uncertainty counts as no movement, since it's just wobble.
+     * own uncertainty counts as no movement, since it's just wobble, and then any speed
+     * GPS reports is ignored too: it can be stale, like the emulator repeating a route's
+     * last speed after the route has finished.
      *
      * @param previous  The point before, or null for the first point
      * @param current   The point to get the speed for
      * @return          The speed in km/h
      */
     private fun speedKmh(previous: Location?, current: Location): Float {
-        if (current.hasSpeed() && current.speed > 0f) {
-            return current.speed * 3.6f
-        }
+        val reportedKmh = if (current.hasSpeed() && current.speed > 0f) current.speed * 3.6f else null
+
+        // Nothing to compare with, so the reported speed is all there is
         if (previous == null) {
-            return 0f
+            return reportedKmh ?: 0f
         }
 
         val seconds = (current.time - previous.time) / 1000f
@@ -382,11 +421,12 @@ object AutoDriveDetector {
             if (previous.hasAccuracy()) previous.accuracy else 0f,
             if (current.hasAccuracy()) current.accuracy else 0f
         )
+        // Didn't really move, whatever speed GPS reports
         if (distance <= uncertainty) {
             return 0f
         }
 
-        return distance / seconds * 3.6f
+        return reportedKmh ?: (distance / seconds * 3.6f)
     }
 
     /**

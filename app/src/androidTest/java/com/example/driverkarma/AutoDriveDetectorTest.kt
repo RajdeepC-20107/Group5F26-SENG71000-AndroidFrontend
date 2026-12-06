@@ -202,10 +202,10 @@ class AutoDriveDetectorTest {
         assertTrue(feed(stopThenDrive))
     }
 
-    // ---------- Stopped for 3 minutes ----------
+    // ---------- Stopped for 1.5 minutes ----------
 
     @Test
-    fun stoppedForThreeMinutes_endsTheDrive() {
+    fun stoppedForFiveMinutes_endsTheDrive() {
         val now = System.currentTimeMillis()
         val startedAt = now - 10 * 60_000
         // Moving for the first 5 minutes, then parked
@@ -265,6 +265,37 @@ class AutoDriveDetectorTest {
         assertTrue("The walking part should be cut off", trimmed.size < points.size)
         assertTrue("It should end where the driving ended", trimmed.last().time <= drivingUntil)
         assertTrue("It should keep the driving", trimmed.last().time >= drivingUntil - 10_000)
+    }
+
+    @Test
+    fun frozenSpeedAfterTheRouteEnds_stillEndsTheDrive() {
+        // Like the emulator after a route finishes: the location stops changing,
+        // but every reading still reports the route's last speed (50 km/h)
+        val now = System.currentTimeMillis()
+        val startedAt = now - 10 * 60_000
+        val parkedFrom = now - 5 * 60_000
+        val points = driveThenAtSpeed(startedAt, drivingUntil = parkedFrom, until = now, thenKmh = 0.0)
+            .onEach { it.speed = 50f / 3.6f }
+
+        assertTrue(AutoDriveDetector.shouldAutoStop(startedAt, points, now))
+    }
+
+    @Test
+    fun slowCityDriving_withPointsEverySecond_keepsTheDriveGoing() {
+        // 15 km/h with a point every second (4 m apart) and 5 m GPS uncertainty:
+        // each step is smaller than the uncertainty, but it's still driving
+        val now = System.currentTimeMillis()
+        val startedAt = now - 10 * 60_000
+        val points = mutableListOf<Location>()
+        var lat = 43.4643
+        var time = startedAt
+        while (time <= now) {
+            lat += 15.0 / 3.6 / 111_000
+            points += point(lat, time).apply { accuracy = 5f }
+            time += 1_000
+        }
+
+        assertFalse(AutoDriveDetector.shouldAutoStop(startedAt, points, now))
     }
 
     @Test
