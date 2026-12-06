@@ -825,7 +825,7 @@ private fun endDriving(
     if (distanceMeters < MIN_DISTANCE_METERS) {
         Toast.makeText(
             context,
-            "No distance travelled. No score was generated.",
+            "Not enough distance travelled (${MIN_DISTANCE_METERS}m). No score was generated.",
             Toast.LENGTH_SHORT
         ).show()
         return
@@ -847,7 +847,7 @@ private fun endDriving(
             return@launch
         }
 
-        val result = DriveRepository().uploadDrive(userId, gpxFile, distanceMeters)
+        val result = DriveRepository().uploadDrive(userId, gpxFile)
 
         if (result != null) {
             score.intValue = result.score

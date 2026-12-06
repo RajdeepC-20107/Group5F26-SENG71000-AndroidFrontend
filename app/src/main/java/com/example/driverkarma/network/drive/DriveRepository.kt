@@ -23,19 +23,17 @@ class DriveRepository(private val api: ApiService = ApiClient.api) {
      *
      * @param userId    The signed-in user's ID
      * @param gpxFile   The GPX file created when the drive ended
-     * @param distanceMeters    How far the drive went, from the location tracker
      * @return          The backend's response, or null if the upload failed
      */
-    suspend fun uploadDrive(userId: Int, gpxFile: File, distanceMeters: Float): DriveUploadResponse? {
+    suspend fun uploadDrive(userId: Int, gpxFile: File): DriveUploadResponse? {
         val filePart = MultipartBody.Part.createFormData(
             "file",
             gpxFile.name,
             gpxFile.asRequestBody("application/gpx+xml".toMediaType())
         )
-        val distancePart = distanceMeters.toString().toRequestBody("text/plain".toMediaType())
 
         return try {
-            api.uploadDrive(userId, filePart, null, distancePart)
+            api.uploadDrive(userId, filePart, null)
         } catch (e: HttpException) {
             Log.e("DriverKarma", "Drive upload rejected with code ${e.code()}", e)
             null
