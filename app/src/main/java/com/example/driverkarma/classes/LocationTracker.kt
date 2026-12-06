@@ -52,6 +52,7 @@ class LocationTracker private constructor(context: Context) {
      * It is made to cancel out GPS jitter noise.
      */
     private val REQUIRED_GPS_OFFSET:Float = 5f
+
     val isDriving: StateFlow<Boolean> = _isDriving.asStateFlow()
 
     /**

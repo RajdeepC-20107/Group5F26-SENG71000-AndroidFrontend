@@ -35,7 +35,6 @@ interface ApiService {
      * @param userId    The signed-in user's ID
      * @param file      The drive's GPX file, sent as the "file" form field
      * @param penalties A JSON list of penalty events, or null when the app detected none
-     * @param distanceM How far the drive went in metres, sent as the "distance_m" form field
      * @return          The new score and the user's updated profile score
      */
     @Multipart
@@ -44,7 +43,6 @@ interface ApiService {
         @Path("userId") userId: Int,
         @Part file: MultipartBody.Part,
         @Part("penalties") penalties: RequestBody?,
-        @Part("distance_m") distanceM: RequestBody?
     ): DriveUploadResponse
 
     /**
