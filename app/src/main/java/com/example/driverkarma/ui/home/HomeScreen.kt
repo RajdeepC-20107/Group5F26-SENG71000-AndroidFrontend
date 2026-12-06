@@ -56,6 +56,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.MutableIntState
+import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -92,6 +93,7 @@ import kotlinx.coroutines.launch
 import com.example.driverkarma.classes.VoiceCommand
 import com.example.driverkarma.classes.VoiceCommandListener
 import com.example.driverkarma.ui.score.LATEST_SCORE
+import kotlin.time.Duration.Companion.milliseconds
 
 /**
  * The app's home screen.
@@ -124,21 +126,21 @@ fun HomeScreen(
     }
 
     //Whether the drive is being tracked or not
-    val isDriving by locationTracker.isDriving.collectAsState()
+    val isDriving = locationTracker.isDriving.collectAsState()
 
     //Whether the "Sign out?" confirmation is showing
-    var showSignOutDialog by remember {
+    val showSignOutDialog = remember {
         mutableStateOf(false)
     }
 
-    if (showSignOutDialog) {
+    if (showSignOutDialog.value) {
         SignOutDialog(
             onConfirm = {
-                showSignOutDialog = false
+                showSignOutDialog.value = false
                 signOut(context, navController)
             },
             onDismiss = {
-                showSignOutDialog = false
+                showSignOutDialog.value = false
             }
         )
     }
@@ -252,23 +254,27 @@ fun HomeScreen(
             context,
             onCommand = { command ->
                 val driving = locationTracker.isDriving.value
-                if (command == VoiceCommand.START && !driving) {
-                    Toast.makeText(context, "Starting your drive.", Toast.LENGTH_SHORT).show()
-                    startDriving(
-                        context,
-                        locationPermissionLauncher,
-                        locationTracker,
-                        coroutineScope
-                    )
-                } else if (command == VoiceCommand.STOP && driving) {
-                    endDriving(score, coroutineScope, context)
-                    Toast.makeText(context, "Driving session ended.", Toast.LENGTH_SHORT).show()
-                } else {
-                    Toast.makeText(
-                        context,
-                        if (driving) "A drive is already recording." else "No driving session is active.",
-                        Toast.LENGTH_SHORT
-                    ).show()
+                when (command) {
+                    VoiceCommand.START if !driving -> {
+                        Toast.makeText(context, "Starting your drive.", Toast.LENGTH_SHORT).show()
+                        startDriving(
+                            context,
+                            locationPermissionLauncher,
+                            locationTracker,
+                            coroutineScope
+                        )
+                    }
+                    VoiceCommand.STOP if driving -> {
+                        endDriving(score, coroutineScope, context)
+                        Toast.makeText(context, "Driving session ended.", Toast.LENGTH_SHORT).show()
+                    }
+                    else -> {
+                        Toast.makeText(
+                            context,
+                            if (driving) "A drive is already recording." else "No driving session is active.",
+                            Toast.LENGTH_SHORT
+                        ).show()
+                    }
                 }
             },
             onNotUnderstood = {
@@ -384,14 +390,10 @@ fun HomeScreen(
                         }
                     )
                     ViewScoresButton(navController)
-                    SignOutButton(
-                        enabled = !isDriving,
-                        onClick = {
-                            showSignOutDialog = true
-                        }
-                    )
                     OptionsMenu(
                         autoDetect = autoDetect,
+                        isDriving = isDriving as MutableState<Boolean>,
+                        showSignOutDialog = showSignOutDialog,
                         onAutoDetectChange = { on ->
                             if (!on) {
                                 AutoDriveDetector.setEnabled(context, false)
@@ -431,7 +433,7 @@ fun HomeScreen(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     StartAndEndDrivingButton(
-                        isDriving = isDriving,
+                        isDriving = isDriving.value,
                         onStartDriving = {
                             startDriving(
                                 context,
@@ -459,7 +461,7 @@ fun HomeScreen(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.Center
             ) {
-                if (isDriving) {
+                if (isDriving.value) {
                     //Shown until the drive is stopped by the button, the notification or auto-detect
                     RecordingPulse(locationTracker)
                 } else {
@@ -544,7 +546,7 @@ private fun RecordingPulse(locationTracker: LocationTracker) {
         while (true) {
             now = System.currentTimeMillis()
             distanceMeters = locationTracker.getTotalDistanceMeters()
-            delay(1000)
+            delay(1000.milliseconds)
         }
     }
 
@@ -664,7 +666,12 @@ private fun VoiceButton(listening: Boolean, onClick: () -> Unit) {
  * @author  Farah Lariani
  */
 @Composable
-private fun OptionsMenu(autoDetect: Boolean, onAutoDetectChange: (Boolean) -> Unit) {
+private fun OptionsMenu(
+    autoDetect: Boolean,
+    onAutoDetectChange: (Boolean) -> Unit,
+    isDriving: MutableState<Boolean>,
+    showSignOutDialog: MutableState<Boolean>
+) {
     var expanded by remember { mutableStateOf(false) }
 
     Box {
@@ -694,6 +701,19 @@ private fun OptionsMenu(autoDetect: Boolean, onAutoDetectChange: (Boolean) -> Un
                 onClick = {
                     expanded = false
                     onAutoDetectChange(!autoDetect)
+                }
+            )
+            DropdownMenuItem(
+                text = { Text("Sign out") },
+                leadingIcon = {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Filled.Logout,
+                        contentDescription = "Sign out"
+                    )
+                },
+                enabled = !isDriving.value,
+                onClick = {
+                    showSignOutDialog.value = true
                 }
             )
         }
@@ -755,30 +775,6 @@ private fun ViewScoringButton(
         }
     ) {
         Text("View Scoring")
-    }
-}
-
-/**
- * The button used to sign out of the app.
- *
- * @param enabled   Whether the button can be pressed (false while a drive is being recorded)
- * @param onClick   What happens when the button is pressed
- *
- * @author  Farah Lariani
- */
-@Composable
-private fun SignOutButton(
-    enabled: Boolean,
-    onClick: () -> Unit
-) {
-    IconButton(
-        onClick = onClick,
-        enabled = enabled
-    ) {
-        Icon(
-            imageVector = Icons.AutoMirrored.Filled.Logout,
-            contentDescription = "Sign out"
-        )
     }
 }
 
@@ -967,7 +963,7 @@ private fun startDriving(
  */
 private fun minimizeApp(context: Context, coroutineScope: CoroutineScope) {
     coroutineScope.launch {
-        withTimeoutOrNull(3_000) {
+        withTimeoutOrNull(3_000.milliseconds) {
             DriveRecordingService.isRunning.first { it }
         }
         moveTaskToBack(context)
@@ -1074,7 +1070,7 @@ private fun endDriving(
 
             DriveFinisher.Result.NoDistance -> Toast.makeText(
                 context,
-                "Not enough distance travelled (${DriveFinisher.MIN_DISTANCE_METERS}m). No score was generated.",
+                "Not enough distance travelled (${DriveFinisher.MIN_DISTANCE_METERS.toInt()}m). No score was generated.",
                 Toast.LENGTH_SHORT
             ).show()
 
