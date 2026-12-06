@@ -203,6 +203,17 @@ class AutoDriveDetectorTest {
     }
 
     @Test
+    fun endedWhileDriving_isDetectedAgainAfterAMinute() {
+        // End pressed mid-drive, then the driver keeps going at 40 km/h for 75 seconds
+        val base = System.currentTimeMillis()
+        AutoDriveDetector.onDriveEnded()
+
+        val keepsDriving = (0..25).map { point(43.4643 + it * STEP_DEGREES, base + it * 3_000L) }
+
+        assertTrue(feed(keepsDriving))
+    }
+
+    @Test
     fun frozenRouteAfterADrive_stillAllowsTheNextDrive() {
         // After a drive ends, the emulator's frozen route repeats the same spot while still
         // reporting 50 km/h. That has to count as stopped, or no new drive is ever detected.

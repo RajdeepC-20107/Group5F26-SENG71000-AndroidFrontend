@@ -105,6 +105,12 @@ object AutoDriveDetector {
      */
     private const val BASELINE_MS = 5_000L
 
+    /**
+     * After a drive ends while still moving, detection comes back after this long even
+     * without a stop, in case the driver ended it by mistake and kept driving.
+     */
+    private const val REDETECT_AFTER_MS = 60_000L
+
     private const val CHANNEL_ID = "drive_detection"
     private const val DETECTED_NOTIFICATION_ID = 2
     private const val ENDED_NOTIFICATION_ID = 3
@@ -149,10 +155,16 @@ object AutoDriveDetector {
     private var streakStart: Location? = null
 
     /**
-     * True right after a drive ends, until the phone is seen stopped. Without it, pressing
-     * End while still moving would start a new drive a few seconds later.
+     * True right after a drive ends, until the phone is seen stopped or [REDETECT_AFTER_MS]
+     * has passed. Without it, pressing End while still moving would start a new drive a
+     * few seconds later.
      */
     private var waitingForStop = false
+
+    /**
+     * When the last drive ended, for [REDETECT_AFTER_MS].
+     */
+    private var driveEndedAt = 0L
 
     /**
      * Loads the saved setting.
@@ -258,6 +270,9 @@ object AutoDriveDetector {
             if (previous != null && speedKmh < NOT_DRIVING_SPEED_KMH) {
                 waitingForStop = false
                 Log.d("DriverKarma", "Auto-detect: stopped, ready for the next drive")
+            } else if (location.time - driveEndedAt >= REDETECT_AFTER_MS) {
+                waitingForStop = false
+                Log.d("DriverKarma", "Auto-detect: still driving a minute after the drive ended, ready again")
             }
             return
         }
@@ -293,10 +308,12 @@ object AutoDriveDetector {
     }
 
     /**
-     * Called when a drive ends. The next drive can only be detected after the phone is seen stopped.
+     * Called when a drive ends. The next drive can only be detected once the phone is seen
+     * stopped, or after a minute of driving on.
      */
     fun onDriveEnded() {
         waitingForStop = true
+        driveEndedAt = System.currentTimeMillis()
         fastReadings = 0
         streakStart = null
     }
