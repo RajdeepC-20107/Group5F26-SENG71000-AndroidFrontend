@@ -186,8 +186,18 @@ class DriveRecordingService : Service() {
             // The service is already running with location access, so this is allowed.
             launch {
                 AutoDriveDetector.startRequests.collect {
-                    if (!tracker.isDriving.value && hasLocationPermission()) {
-                        tracker.startTracking()
+                    val locationAllowed = ContextCompat.checkSelfPermission(
+                        this@DriveRecordingService,
+                        Manifest.permission.ACCESS_FINE_LOCATION
+                    ) == PackageManager.PERMISSION_GRANTED
+
+                    if (!tracker.isDriving.value && locationAllowed) {
+                        try {
+                            tracker.startTracking()
+                        } catch (e: SecurityException) {
+                            // The permission was taken away in Settings at that exact moment
+                            Log.e("DriverKarma", "Location permission missing, drive not started", e)
+                        }
                     }
                 }
             }
@@ -258,11 +268,6 @@ class DriveRecordingService : Service() {
             .setCategory(NotificationCompat.CATEGORY_SERVICE)
             .setContentIntent(openApp)
             .build()
-    }
-
-    private fun hasLocationPermission(): Boolean {
-        return ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_FINE_LOCATION) ==
-            PackageManager.PERMISSION_GRANTED
     }
 
     /**
