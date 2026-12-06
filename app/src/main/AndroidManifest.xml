@@ -10,6 +10,8 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_LOCATION" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.POST_PROMOTED_NOTIFICATIONS" />
+    <uses-permission android:name="android.permission.ACTIVITY_RECOGNITION" />
+    <uses-permission android:name="com.google.android.gms.permission.ACTIVITY_RECOGNITION" />
     <application
         android:networkSecurityConfig="@xml/network_security_config"
         android:allowBackup="true"
@@ -44,6 +46,11 @@
             android:name=".classes.DriveRecordingService"
             android:exported="false"
             android:foregroundServiceType="location" />
+
+        <!-- Gets told by Google Play when the phone gets into or out of a vehicle. -->
+        <receiver
+            android:name=".classes.VehicleTransitionReceiver"
+            android:exported="false" />
     </application>
 
 </manifest>

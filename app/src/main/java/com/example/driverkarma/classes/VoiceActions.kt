@@ -15,4 +15,7 @@ object VoiceActions {
 
     /** Sent by the End drive button on the recording notification. Not a voice command. */
     const val END_DRIVING_FROM_NOTIFICATION = "END_DRIVING_FROM_NOTIFICATION"
+
+    /** Sent by the "Looks like you're driving" notification. Not a voice command. */
+    const val START_DRIVING_FROM_DETECTION = "START_DRIVING_FROM_DETECTION"
 }
